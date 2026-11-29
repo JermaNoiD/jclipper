@@ -8,6 +8,16 @@
         <h1 class="page-title">Search {{ show.name }}</h1>
         <p class="page-subtitle">{{ scope }} · find a quote, then pick it to open that episode's subtitles.</p>
     </div>
+    {% if embedded_ids %}
+    <div class="alert alert-info mb-4" id="embedded-notice">
+        <i class="fas fa-closed-captioning mt-0.5"></i>
+        <div class="flex-1">
+            <p><span class="font-medium">{{ embedded_ids | length }} episode{{ '' if embedded_ids | length == 1 else 's' }}</span> {{ 'has its' if embedded_ids | length == 1 else 'have their' }} subtitles inside the video file and {{ "isn't" if embedded_ids | length == 1 else "aren't" }} searchable yet.</p>
+            <p class="mt-2 hidden tabular-nums" data-progress></p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" data-read>Read them now</button>
+    </div>
+    {% endif %}
     {% if data %}
     <div class="relative">
         <i class="fas fa-magnifying-glass pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400"></i>
@@ -26,12 +36,46 @@
     <div id="results-empty" class="card hidden">{{ empty_state('fa-magnifying-glass', 'No matching lines', 'Try fewer or different words.') }}</div>
     <div id="results-hint" class="card">{{ empty_state('fa-quote-left', 'Start typing to search', 'Searches every subtitle line across the episodes listed below.') }}</div>
     {% else %}
-    <div class="card">{{ empty_state('fa-closed-captioning', 'No subtitles found', 'None of these episodes have a readable .srt file.') }}</div>
+    <div class="card">{{ empty_state('fa-closed-captioning', 'No subtitles found', 'None of these episodes have readable subtitles yet.' if embedded_ids else 'None of these episodes have a readable .srt file.') }}</div>
     {% endif %}
     <div class="mt-4"><a href="{{ back_url }}" class="btn btn-secondary"><i class="fas fa-arrow-left"></i> Back</a></div>
 </main>
 {% endblock %}
 {% block scripts %}
+{% if embedded_ids %}
+<script>
+(function () {
+    const box = document.getElementById('embedded-notice');
+    const ids = {{ embedded_ids | tojson }};
+    const btn = box.querySelector('[data-read]');
+    const prog = box.querySelector('[data-progress]');
+    btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Reading…';
+        prog.classList.remove('hidden');
+        try {
+            await JC.api('/api/subtitles/extract', { method: 'POST', json: { ids } });
+        } catch (e) {
+            JC.toast(e.message, 'error');
+            btn.disabled = false;
+            btn.textContent = 'Read them now';
+            return;
+        }
+        // One at a time on the server; poll the bulk status until every episode is done or failed.
+        const poll = async () => {
+            let s;
+            try { s = await JC.api('/api/subtitles/status', { method: 'POST', json: { ids } }); }
+            catch (e) { setTimeout(poll, 5000); return; }
+            prog.textContent = s.ready + ' of ' + ids.length + ' read' + (s.failed ? ' · ' + s.failed + ' failed' : '') +
+                (s.pending ? '. This page reloads when they\'re all done.' : '');
+            if (s.pending) setTimeout(poll, 3000);
+            else location.reload();
+        };
+        poll();
+    });
+})();
+</script>
+{% endif %}
 {% if data %}
 <script id="search-data" type="application/json">{{ data | tojson }}</script>
 <script>

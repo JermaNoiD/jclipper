@@ -144,16 +144,105 @@ def probe(path: str) -> MediaInfo:
     return info
 
 
+def lang_codes(language: str) -> set[str]:
+    """All tags a stream in `language` may carry: 'en' -> {'en', 'eng'}; 'de' -> {'de', 'ger', 'deu'}."""
+    lang = language.lower()
+    codes = {lang, LANG_3.get(lang, lang)}
+    codes |= {'de': {'deu'}, 'fr': {'fra'}, 'zh': {'zho'}, 'nl': {'nld'}}.get(lang, set())
+    return codes
+
+
 def default_audio_index(info: MediaInfo, language: str) -> int:
-    want = {language.lower(), LANG_3.get(language.lower(), language.lower())}
-    if language.lower() == 'de':
-        want.add('deu')
-    if language.lower() == 'fr':
-        want.add('fra')
+    want = lang_codes(language)
     for s in info.audio:
         if s.language in want:
             return s.index
     return 0
+
+
+# ---------------------------------------------------------------------------
+# Embedded subtitle tracks
+# ---------------------------------------------------------------------------
+
+TEXT_SUBTITLE_CODECS = ('subrip', 'srt', 'ass', 'ssa', 'mov_text', 'webvtt', 'text')
+_HI_TITLE_RE = re.compile(r'\b(sdh|hi|cc|hearing)\b', re.IGNORECASE)
+
+
+@dataclass
+class SubtitleTrack:
+    index: int  # n-th subtitle stream (for -map 0:s:N)
+    codec: str
+    language: str = ''
+    title: str = ''
+    forced: bool = False
+    hearing_impaired: bool = False
+    lines: int = 0  # cue count from MKV statistics tags, 0 if unknown
+
+    @property
+    def is_text(self) -> bool:
+        return self.codec in TEXT_SUBTITLE_CODECS
+
+    @property
+    def label(self) -> str:
+        bits = [self.language.upper() or 'Unknown language']
+        if self.title:
+            bits.append(self.title)
+        if self.hearing_impaired:
+            bits.append('SDH')
+        return ' · '.join(dict.fromkeys(bits))
+
+    def to_dict(self) -> dict:
+        return {'index': self.index, 'codec': self.codec, 'language': self.language, 'title': self.title,
+                'forced': self.forced, 'hearing_impaired': self.hearing_impaired, 'lines': self.lines}
+
+
+def probe_subtitle_tracks(path: str) -> list[SubtitleTrack]:
+    """Subtitle streams in a container (reads the header only). Raises FFmpegError."""
+    cmd = ['ffprobe', '-v', 'error', '-select_streams', 's', '-show_entries',
+           'stream=index,codec_name:stream_tags:stream_disposition=forced,hearing_impaired', '-of', 'json', path]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=True).stdout
+        streams = json.loads(out or '{}').get('streams', [])
+    except subprocess.CalledProcessError as e:
+        raise FFmpegError(f'ffprobe failed for {os.path.basename(path)}', (e.stderr or '')[-2000:]) from e
+    except (subprocess.TimeoutExpired, json.JSONDecodeError) as e:
+        raise FFmpegError(f'ffprobe failed for {os.path.basename(path)}: {e}') from e
+    tracks = []
+    for n, s in enumerate(streams):
+        tags = {k.upper(): v for k, v in (s.get('tags') or {}).items()}
+        disp = s.get('disposition') or {}
+        title = tags.get('TITLE', '')
+        frames = next((v for k, v in tags.items() if k.startswith('NUMBER_OF_FRAMES')), '0')
+        tracks.append(SubtitleTrack(
+            index=n, codec=(s.get('codec_name') or '').lower(), language=(tags.get('LANGUAGE') or '').lower(),
+            title=title, forced=bool(disp.get('forced')) or 'forced' in title.lower(),
+            hearing_impaired=bool(disp.get('hearing_impaired')) or bool(_HI_TITLE_RE.search(title)),
+            lines=int(frames) if str(frames).isdigit() else 0,
+        ))
+    return tracks
+
+
+def pick_subtitle_track(tracks: list[SubtitleTrack], language: str) -> tuple[str, SubtitleTrack | None]:
+    """Best usable embedded track for `language`.
+
+    Returns ('embedded', track), ('image', None) when the language is only available as
+    picture-based subtitles (PGS/VobSub), or ('none', None).
+    """
+    want = lang_codes(language)
+    in_lang = [t for t in tracks if t.language in want and not t.forced]
+    text = [t for t in in_lang if t.is_text]
+    if not text:  # untagged text track as a last resort, only when it's the only one
+        untagged = [t for t in tracks if t.is_text and t.language in ('', 'und') and not t.forced]
+        text = untagged if len(untagged) == 1 else []
+    if text:
+        # Prefer regular over SDH (no "[door slams]" lines), then the most complete track.
+        return 'embedded', sorted(text, key=lambda t: (t.hearing_impaired, -t.lines, t.index))[0]
+    return ('image' if in_lang else 'none'), None
+
+
+def extract_subtitle_command(source: str, track_index: int, output: str) -> list[str]:
+    return ['ffmpeg', '-hide_banner', '-nostdin', '-y', '-i', source, '-map', f'0:s:{track_index}',
+            '-c:s', 'srt', '-f', 'srt', output]
 
 
 def even(n: float) -> int:

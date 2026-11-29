@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 import srt
 
-from .names import clean_movie_name, episode_code, episode_display_name
+from .names import clean_movie_name, episode_code, episode_display_name, extract_year
 
 log = logging.getLogger('jclipper.library')
 
@@ -25,16 +25,33 @@ class Media:
     id: str
     kind: str  # 'movie' | 'episode'
     path: str
-    srt: str | None
+    srt: str | None  # subtitle file ready to use: an external .srt, or an extracted embedded track
     title: str  # pretty display name
     clip_title: str  # title used in clip filenames
     group: str = ''  # top-level library folder for movies (e.g. 'kids')
     show_id: str = ''
     season_id: str = ''
+    year: int | None = None
+    # 'external' (.srt next to the video), 'embedded' (text track inside the file), 'image'
+    # (picture-based subtitles only), 'none', or 'unknown' (not checked yet).
+    sub_state: str = 'unknown'
+    track: dict | None = None  # chosen embedded track (SubtitleTrack.to_dict())
 
     @property
     def has_srt(self) -> bool:
         return bool(self.srt)
+
+    @property
+    def available(self) -> bool:
+        """Can be clipped now, or once its embedded subtitles are extracted."""
+        return self.has_srt or self.sub_state == 'embedded'
+
+    @property
+    def bare_title(self) -> str:
+        """Title without a trailing year, for lists that show the year in its own column."""
+        if not self.year:
+            return self.title
+        return re.sub(rf'\s*\(?{self.year}\)?\s*$', '', self.title).strip() or self.title
 
     @property
     def filename(self) -> str:
@@ -101,6 +118,7 @@ class Library:
         self._cue_cache: dict[tuple, list[Cue]] = {}
         self.scanned_at: float = 0.0
         self.scanning = False
+        self.on_scanned: list = []  # callbacks(library) run after every scan
 
     # ----- scanning -----------------------------------------------------
 
@@ -154,6 +172,30 @@ class Library:
             self.scanned_at = time.time()
         log.info('Library scan: %d movies, %d shows, %d episodes in %.1fs',
                  len(movies), len(shows), sum(s.episode_count for s in shows), time.time() - t0)
+        for callback in self.on_scanned:
+            try:
+                callback(self)
+            except Exception:
+                log.exception('Post-scan hook failed')
+
+    def all_media(self) -> list[Media]:
+        with self._lock:
+            return list(self._media.values())
+
+    def refresh_external(self, media: Media) -> bool:
+        """Re-check one video's folder for an .srt (e.g. after Bazarr downloaded one)."""
+        folder = os.path.dirname(media.path)
+        try:
+            files = os.listdir(folder)
+        except OSError:
+            return False
+        srts = [f for f in files if f.lower().endswith('.srt')]
+        videos = [f for f in files if self._is_video(f)]
+        found = self.find_srt(media.filename, srts, folder,
+                              single_video=media.kind == 'movie' and len(videos) == 1)
+        if found:
+            media.srt, media.sub_state = found, 'external'
+        return bool(found)
 
     def _scan_movies(self) -> list[Media]:
         root_dir = self.config.movies_dir
@@ -178,6 +220,8 @@ class Library:
                     title=clean_movie_name(stem),
                     clip_title=folder if in_own_folder else clean_movie_name(stem),
                     group=group if group != folder or len(rel.split(os.sep)) > 2 else '',
+                    year=extract_year(folder if in_own_folder else stem),
+                    sub_state='external' if srt_path else 'unknown',
                 ))
                 if self.config.scan_log:
                     log.info('Movie: %s (srt: %s)', rel, srt_path)
@@ -209,12 +253,13 @@ class Library:
                     for fname in sorted((f for f in files if self._is_video(f)), key=_natural_key):
                         path = os.path.join(season_path, fname)
                         code = episode_code(fname)
+                        ep_srt = self.find_srt(fname, srts, season_path, single_video=False)
                         season.episodes.append(Media(
-                            id=make_id(path), kind='episode', path=path,
-                            srt=self.find_srt(fname, srts, season_path, single_video=False),
+                            id=make_id(path), kind='episode', path=path, srt=ep_srt,
                             title=episode_display_name(show_name, fname) or clean_movie_name(os.path.splitext(fname)[0]),
                             clip_title=f'{show_name} - {code}' if code else show_name,
                             show_id=show.id, season_id=season.id,
+                            sub_state='external' if ep_srt else 'unknown',
                         ))
                     if season.episodes:
                         show.seasons.append(season)

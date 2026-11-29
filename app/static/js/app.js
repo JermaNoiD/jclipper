@@ -304,6 +304,99 @@
     });
   });
 
+  // ----- subtitles (embedded extraction / Bazarr) -----------------------------
+  // Badge markup for a video's subtitle state; mirrors the sub_badge() Jinja macro.
+  JC.subBadge = function (state) {
+    const b = {
+      unknown: ['', 'fa-spinner fa-spin', 'Checking', 'Checking the video for embedded subtitles'],
+      embedded: ['badge-blue', 'fa-closed-captioning', 'Embedded', 'Subtitles are inside the video file; they are read the first time you open it'],
+      image: ['badge-amber', 'fa-image', 'Image subtitles', 'Only picture-based subtitles (PGS/VobSub), which cannot be searched'],
+      none: ['badge-red', 'fa-ban', 'No subtitles', 'No .srt next to the video and no usable embedded track'],
+    }[state];
+    if (!b) return '';
+    return '<span class="badge ' + b[0] + '" title="' + b[3] + '"><i class="fas ' + b[1] + '"></i> ' + b[2] + '</span>';
+  };
+
+  // POST an action ('extract' | 'bazarr'), then poll until the task finishes. Resolves with the
+  // final status; rejects with the task's error. onUpdate(status) runs on every poll.
+  JC.subtitleTask = async function (mediaId, action, onUpdate) {
+    const base = '/api/media/' + encodeURIComponent(mediaId) + '/subtitles';
+    let status = await JC.api(base + '/' + action, { method: 'POST' });
+    if (onUpdate) onUpdate(status);
+    while (status.task && (status.task.state === 'queued' || status.task.state === 'running')) {
+      await new Promise((r) => setTimeout(r, 1200));
+      status = await JC.api(base);
+      if (onUpdate) onUpdate(status);
+    }
+    if (status.task && status.task.state === 'error') {
+      const err = new Error(status.task.error || 'Failed');
+      err.status = status;
+      throw err;
+    }
+    return status;
+  };
+
+  // "Find subtitles" (Bazarr) buttons in movie/episode lists: <button data-find data-media-id>.
+  document.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-find]');
+    if (!btn) return;
+    e.preventDefault();
+    const row = btn.closest('[data-state]');
+    const html = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Searching…';
+    try {
+      await JC.subtitleTask(btn.dataset.mediaId, 'bazarr');
+      JC.toast('Bazarr found subtitles', 'success');
+      if (row) row.dispatchEvent(new CustomEvent('jc:sub-state', { bubbles: true, detail: { state: 'ready', available: true } }));
+      btn.remove();
+    } catch (err) {
+      JC.toast(err.message, 'error');
+      btn.disabled = false;
+      btn.innerHTML = html;
+    }
+  });
+
+  // Update one media row ([data-state]) to a new subtitle state.
+  JC.applySubState = function (row, s) {
+    const state = s.ready ? 'ready' : s.state;
+    if (row.dataset.state === state) return;
+    row.dataset.state = state;
+    const badges = row.querySelectorAll('[data-badge]');
+    badges.forEach((b) => { b.innerHTML = JC.subBadge(state); });
+    const title = row.querySelector('[data-title]');
+    if (title) title.classList.toggle('text-gray-500', !(s.available || state === 'unknown'));
+    const find = row.querySelector('[data-find]');
+    const wantFind = document.body.dataset.bazarr === '1' && (state === 'image' || state === 'none');
+    if (find && !wantFind) find.remove();
+    const anchor = row.querySelector('[data-find-anchor]');
+    if (!find && wantFind && anchor) {
+      anchor.insertAdjacentHTML('afterend', '<button type="button" class="btn btn-secondary btn-sm relative z-10 shrink-0" data-find data-media-id="' +
+        row.dataset.id + '" title="Ask Bazarr to download subtitles" aria-label="Find subtitles with Bazarr"><i class="fas fa-magnifying-glass"></i><span class="hidden sm:inline"> Find</span></button>');
+    }
+  };
+
+  // While the post-scan check runs, poll and update rows in `list`. onChange() runs after each update.
+  JC.watchSubtitleStates = function (list, onChange, onProgress) {
+    if (!list || !list.querySelector('[data-state="unknown"]')) return;
+    const tick = async () => {
+      let data;
+      try { data = await JC.api('/api/library/subtitles'); } catch (e) { setTimeout(tick, 5000); return; }
+      list.querySelectorAll('[data-state]').forEach((row) => {
+        const s = data.states[row.dataset.id];
+        if (s) JC.applySubState(row, s);
+      });
+      if (onProgress) onProgress(data);
+      if (onChange) onChange();
+      if (data.probing || list.querySelector('[data-state="unknown"]')) setTimeout(tick, 2500);
+    };
+    tick();
+  };
+  document.addEventListener('jc:sub-state', (e) => {
+    const row = e.target.closest('[data-state]');
+    if (row) JC.applySubState(row, e.detail);
+  });
+
   // ----- service worker -------------------------------------------------------
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {

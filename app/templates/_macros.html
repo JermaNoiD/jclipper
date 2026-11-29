@@ -48,3 +48,45 @@
 {% set color = {'mp4': 'badge-blue', 'gif': 'badge-amber', 'mp3': 'badge-green', 'wav': 'badge-green'}.get(fmt, '') %}
 <span class="badge {{ color }} uppercase">{{ fmt }}</span>
 {%- endmacro %}
+
+{# Subtitle-state badge for a video; mirrors JC.subBadge() in app.js. Nothing when ready. #}
+{% macro sub_badge(state) -%}
+{% set b = {
+    'unknown': ('', 'fa-spinner fa-spin', 'Checking', 'Checking the video for embedded subtitles'),
+    'embedded': ('badge-blue', 'fa-closed-captioning', 'Embedded', 'Subtitles are inside the video file; they are read the first time you open it'),
+    'image': ('badge-amber', 'fa-image', 'Image subtitles', 'Only picture-based subtitles (PGS/VobSub), which cannot be searched'),
+    'none': ('badge-red', 'fa-ban', 'No subtitles', 'No .srt next to the video and no usable embedded track'),
+}.get(state) %}
+{% if b %}<span class="badge {{ b[0] }}" title="{{ b[3] }}"><i class="fas {{ b[1] }}"></i> {{ b[2] }}</span>{% endif %}
+{%- endmacro %}
+
+{# 'ready' when a subtitle file exists (external or already extracted), else the raw state. #}
+{% macro sub_state(m) -%}{{ 'ready' if m.has_srt else m.sub_state }}{%- endmacro %}
+
+{# One movie/episode row. The whole row links to the subtitles page (which also explains
+   missing subtitles); the Bazarr button sits above the stretched link. #}
+{% macro media_row(m, label, icon, sort=0) -%}
+{% set state = sub_state(m) %}
+<li class="list-row relative" data-id="{{ m.id }}" data-state="{{ state }}" data-name="{{ (label ~ ' ' ~ m.title ~ ' ' ~ m.group) | lower }}"
+    data-group="{{ m.group }}" data-year="{{ m.year or '' }}" data-sort="{{ sort }}">
+    <i class="fas {{ icon }} w-4 shrink-0 text-center text-gray-400"></i>
+    <div class="min-w-0 flex-1">
+        <a href="{{ url_for('views.subtitles', media_id=m.id) }}" class="block truncate after:absolute after:inset-0 {{ '' if m.available or state == 'unknown' else 'text-gray-500 dark:text-gray-400' }}" data-title>{{ label }}</a>
+        {# Phones: details on a second line so the title keeps the full width. #}
+        <div class="mt-0.5 flex items-center gap-2 empty:hidden sm:hidden">
+            {%- if m.year %}<span class="hint tabular-nums">{{ m.year }}</span>{% endif -%}
+            {%- if m.group %}<span class="hint capitalize">{{ m.group }}</span>{% endif -%}
+            <span data-badge>{{ sub_badge(state) }}</span>
+        </div>
+    </div>
+    <span class="hidden shrink-0 items-center gap-2 sm:flex" data-find-anchor>
+        {% if m.group %}<span class="badge capitalize">{{ m.group }}</span>{% endif %}
+        <span data-badge>{{ sub_badge(state) }}</span>
+    </span>
+    {% if bazarr_enabled and state in ('image', 'none') %}
+    <button type="button" class="btn btn-secondary btn-sm relative z-10 shrink-0" data-find data-media-id="{{ m.id }}" title="Ask Bazarr to download subtitles" aria-label="Find subtitles with Bazarr"><i class="fas fa-magnifying-glass"></i><span class="hidden sm:inline"> Find</span></button>
+    {% endif %}
+    {% if m.year %}<span class="hint hidden w-10 shrink-0 text-right tabular-nums sm:inline">{{ m.year }}</span>{% endif %}
+    <i class="fas fa-chevron-right shrink-0 text-xs text-gray-400"></i>
+</li>
+{%- endmacro %}

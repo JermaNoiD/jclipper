@@ -5,7 +5,7 @@ import os
 import re
 from urllib.parse import urlparse
 
-from flask import Blueprint, abort, current_app, render_template, request, send_file, url_for
+from flask import Blueprint, abort, current_app, redirect, render_template, request, send_file, url_for
 
 from . import media as ff
 from . import services
@@ -67,7 +67,8 @@ def home():
 def movies():
     lib = services().library
     groups = sorted({m.group for m in lib.movies if m.group})
-    return render_template('movies.html', movies=lib.movies, groups=groups)
+    years = sorted({m.year for m in lib.movies if m.year}, reverse=True)
+    return render_template('movies.html', movies=lib.movies, groups=groups, years=years)
 
 
 @bp.route('/tv')
@@ -102,9 +103,12 @@ def tv_search(show_id):
     season_id = request.args.get('season')
     seasons = [s for s in show.seasons if not season_id or s.id == season_id] or show.seasons
     data = []
+    embedded = []  # episodes whose subtitles are inside the file and not extracted yet
     for season in seasons:
         eps = []
         for ep in season.episodes:
+            if not ep.has_srt and ep.sub_state == 'embedded':
+                embedded.append(ep.id)
             cues = lib.cues(ep)
             if cues:
                 eps.append({'id': ep.id, 'label': lib.episode_label(ep),
@@ -113,7 +117,7 @@ def tv_search(show_id):
             data.append({'id': season.id, 'name': season.name, 'episodes': eps})
     back = (url_for('views.tv_season', show_id=show.id, season_id=season_id)
             if season_id and len(seasons) == 1 else url_for('views.tv_show', show_id=show.id))
-    return render_template('tv_search.html', show=show, data=data, back_url=back,
+    return render_template('tv_search.html', show=show, data=data, back_url=back, embedded_ids=embedded,
                            scope=seasons[0].name if season_id and len(seasons) == 1 else 'All seasons')
 
 
@@ -121,11 +125,18 @@ def tv_search(show_id):
 
 @bp.route('/media/<media_id>')
 def subtitles(media_id):
+    svc = services()
     m = media_or_404(media_id)
-    cues = services().library.cues(m)
+    if not m.has_srt:
+        # Cheap folder re-check: picks up an .srt added since the scan (by hand, or by Bazarr later).
+        if not svc.library.refresh_external(m):
+            svc.subtitles.check(m)
+    cues = svc.library.cues(m)
+    status = svc.subtitles.status(m, bazarr_enabled=svc.bazarr.enabled) if not cues else None
     return render_template(
         'subtitles.html', media=m,
         cues=[[round(c.start, 3), round(c.end, 3), c.text] for c in cues],
+        sub_status=status,
         back_url=safe_back(request.args.get('back'), media_back_url(m)),
         crumbs=breadcrumbs_for(m),
         query=request.args.get('q', ''),
@@ -137,6 +148,9 @@ def subtitles(media_id):
 def editor(media_id):
     svc = services()
     m = media_or_404(media_id)
+    if not m.has_srt:  # e.g. a bookmarked editor URL for a video whose subtitles aren't extracted yet
+        return redirect(url_for('views.subtitles', media_id=m.id, start=request.args.get('start'),
+                                end=request.args.get('end')))
     try:
         start = parse_timestamp(request.args.get('start'))
         end = parse_timestamp(request.args.get('end'))

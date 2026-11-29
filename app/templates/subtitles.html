@@ -32,14 +32,100 @@
     </div>
     <p class="hint mt-2 hidden sm:block"><span class="kbd">/</span> search · <span class="kbd">Enter</span> next match · <span class="kbd">Esc</span> clear selection</p>
     {% else %}
-    <div class="card">
-        {{ empty_state('fa-closed-captioning', 'No subtitles available', 'The subtitle file for this video is missing or could not be read.') }}
-        <div class="flex justify-center pb-6"><a href="{{ back_url }}" class="btn btn-secondary"><i class="fas fa-arrow-left"></i> Back</a></div>
+    {% set st = sub_status or {} %}
+    <div class="card" id="sub-panel" data-media-id="{{ media.id }}" data-state="{{ st.state }}">
+        <div class="card-body flex flex-col items-center gap-3 py-10 text-center">
+            {% if st.state == 'embedded' %}
+            <span class="flex h-12 w-12 items-center justify-center rounded-full bg-blue-100 text-blue-600 dark:bg-blue-900/50 dark:text-blue-300"><i class="fas fa-closed-captioning text-xl"></i></span>
+            <h2 class="text-lg font-semibold">Reading subtitles from the video</h2>
+            <p class="max-w-md text-sm text-gray-600 dark:text-gray-300">
+                This video's subtitles{% if st.track %} ({{ st.track }}){% endif %} are stored inside the file. JClipper reads them once and keeps a copy, so next time it opens instantly.
+                Large files can take a few minutes, since the whole file has to be read.
+            </p>
+            <div class="w-full max-w-sm space-y-2 pt-2" data-progress>
+                <div class="progress progress-indeterminate"><div class="progress-bar" data-bar></div></div>
+                <p class="hint tabular-nums" data-status>Starting…</p>
+            </div>
+            {% elif st.state == 'image' %}
+            <span class="flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-amber-600 dark:bg-amber-900/50 dark:text-amber-300"><i class="fas fa-image text-xl"></i></span>
+            <h2 class="text-lg font-semibold">Only image-based subtitles</h2>
+            <p class="max-w-md text-sm text-gray-600 dark:text-gray-300">This video's {{ config_language | upper }} subtitles are pictures (PGS/VobSub, typical for Blu-ray rips), so they can't be searched. JClipper needs text subtitles.</p>
+            {% else %}
+            <span class="flex h-12 w-12 items-center justify-center rounded-full bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-300"><i class="fas fa-closed-captioning text-xl"></i></span>
+            <h2 class="text-lg font-semibold">No subtitles for this video</h2>
+            <p class="max-w-md text-sm text-gray-600 dark:text-gray-300">{% if media.srt %}The subtitle file next to this video couldn't be read.{% else %}There's no .srt file next to it and no usable subtitle track inside it.{% endif %}</p>
+            {% endif %}
+
+            <div class="alert alert-error mt-2 hidden w-full max-w-md text-left" data-error role="alert"><i class="fas fa-circle-exclamation mt-0.5"></i><span class="flex-1" data-message></span></div>
+
+            <div class="mt-2 flex flex-wrap justify-center gap-2">
+                <a href="{{ back_url }}" class="btn btn-secondary"><i class="fas fa-arrow-left"></i> Back</a>
+                {% if st.state == 'embedded' %}
+                <button type="button" class="btn btn-primary hidden" data-retry><i class="fas fa-rotate"></i> Try again</button>
+                {% endif %}
+                {% if bazarr_enabled and st.state in ('image', 'none') %}
+                <button type="button" class="btn btn-primary" data-bazarr><i class="fas fa-magnifying-glass"></i> Find subtitles with Bazarr</button>
+                {% endif %}
+            </div>
+            {% if not bazarr_enabled and st.state in ('image', 'none') %}
+            <p class="hint max-w-md">Add an .srt next to the video (for example <span class="font-mono">{{ media.filename.rsplit('.', 1)[0] }}.{{ config_language }}.srt</span>), or connect Bazarr (<span class="font-mono">BAZARR_URL</span>, <span class="font-mono">BAZARR_API_KEY</span>) to fetch subtitles from here.</p>
+            {% endif %}
+        </div>
     </div>
     {% endif %}
 </main>
 {% endblock %}
 {% block scripts %}
+{% if not cues %}
+<script>
+(function () {
+    const panel = document.getElementById('sub-panel');
+    if (!panel) return;
+    const id = panel.dataset.mediaId;
+    const q = (s) => panel.querySelector(s);
+    const errBox = q('[data-error]');
+    function showError(msg) {
+        errBox.querySelector('[data-message]').textContent = msg;
+        errBox.classList.remove('hidden');
+    }
+    function elapsed(s) { return s >= 60 ? Math.floor(s / 60) + 'm ' + Math.round(s % 60) + 's' : Math.round(s) + 's'; }
+    function onUpdate(status) {
+        const t = status.task;
+        const bar = q('[data-bar]');
+        const text = q('[data-status]');
+        if (!t || !bar || !text) return;
+        const known = t.state === 'running' && typeof t.progress === 'number';
+        bar.parentElement.classList.toggle('progress-indeterminate', !known);
+        bar.style.width = known ? Math.max(2, Math.round(t.progress * 100)) + '%' : '';
+        text.textContent = t.state === 'queued'
+            ? (status.queue_position > 1 ? 'Waiting: ' + (status.queue_position - 1) + ' ahead in the queue' : 'Starting…')
+            : t.kind === 'bazarr' ? 'Bazarr is searching its providers… ' + elapsed(t.elapsed)
+            : (known ? Math.round(t.progress * 100) + '% · ' : '') + elapsed(t.elapsed);
+    }
+    async function run(action, btn) {
+        errBox.classList.add('hidden');
+        if (btn) { btn.disabled = true; btn.dataset.html = btn.innerHTML; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> ' + (action === 'bazarr' ? 'Searching…' : 'Working…'); }
+        try {
+            await JC.subtitleTask(id, action, onUpdate);
+            if (action === 'bazarr') JC.toast('Bazarr found subtitles', 'success');
+            location.reload();
+        } catch (e) {
+            showError(e.message);
+            const retry = q('[data-retry]');
+            if (retry) retry.classList.remove('hidden');
+            const prog = q('[data-progress]');
+            if (prog) prog.classList.add('hidden');
+            if (btn) { btn.disabled = false; btn.innerHTML = btn.dataset.html; }
+        }
+    }
+    const bz = q('[data-bazarr]');
+    if (bz) bz.addEventListener('click', () => run('bazarr', bz));
+    const retry = q('[data-retry]');
+    if (retry) retry.addEventListener('click', () => { q('[data-progress]').classList.remove('hidden'); retry.classList.add('hidden'); run('extract'); });
+    if (panel.dataset.state === 'embedded') run('extract');
+})();
+</script>
+{% endif %}
 {% if cues %}
 <script id="cue-data" type="application/json">{{ cues | tojson }}</script>
 <script>

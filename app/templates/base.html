@@ -24,7 +24,7 @@
     <link rel="stylesheet" href="{{ asset('dist/fa/css/all.min.css') }}">
     {% block head %}{% endblock %}
 </head>
-<body>
+<body data-bazarr="{{ '1' if bazarr_enabled else '0' }}">
     {% set nav = [
         ('views.movies', 'Movies', 'fa-film', ['/movies', '/media']),
         ('views.tv', 'TV Shows', 'fa-tv', ['/tv']),

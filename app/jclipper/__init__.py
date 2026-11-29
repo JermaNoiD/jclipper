@@ -18,8 +18,10 @@ from .library import Library
 from .names import format_duration, format_size, format_timestamp
 from .previews import PreviewManager
 from .s3 import S3Uploader
+from .subtitles import SubtitleService
+from .bazarr import Bazarr
 
-__version__ = '2.2.1'
+__version__ = '2.3.0'
 
 log = logging.getLogger('jclipper')
 
@@ -32,6 +34,8 @@ class Services:
     jobs: JobManager
     previews: PreviewManager
     s3: S3Uploader
+    subtitles: SubtitleService
+    bazarr: Bazarr
     nvenc: bool
 
     def rescan_async(self) -> bool:
@@ -69,18 +73,23 @@ def create_app(config: Config | None = None, scan: bool = True) -> Flask:
 
     nvenc = ff.detect_nvenc()
     clips = ClipStore(config)
+    library = Library(config)
+    subtitles = SubtitleService(config, library)  # registers its post-scan hook before the first scan
     svc = Services(
         config=config,
-        library=Library(config),
+        library=library,
         clips=clips,
         jobs=JobManager(config, clips),
         previews=PreviewManager(config, nvenc),
         s3=S3Uploader(config, clips),
+        subtitles=subtitles,
+        bazarr=Bazarr(config, library, subtitles),
         nvenc=nvenc,
     )
     app.extensions['jclipper'] = svc
-    log.info('JClipper %s: movies=%s tv=%s output=%s s3=%s nvenc=%s', __version__, config.movies_dir,
-             ','.join(config.tv_dirs), config.output_dir, 'on' if config.s3_enabled else 'off', nvenc)
+    log.info('JClipper %s: movies=%s tv=%s output=%s s3=%s bazarr=%s nvenc=%s', __version__, config.movies_dir,
+             ','.join(config.tv_dirs), config.output_dir, 'on' if config.s3_enabled else 'off',
+             'on' if config.bazarr_enabled else 'off', nvenc)
     if scan:
         svc.library.scan()
 
@@ -145,6 +154,7 @@ def _register_template_helpers(app: Flask) -> None:
     def inject():
         svc = app.extensions['jclipper']
         return {'s3_enabled': svc.config.s3_enabled, 's3_public': svc.s3.public,
+                'bazarr_enabled': svc.config.bazarr_enabled, 'config_language': svc.config.default_language,
                 'share_expiry_days': svc.config.share_expiry_days, 'active_jobs': len(svc.jobs.active())}
 
 

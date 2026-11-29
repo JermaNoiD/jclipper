@@ -23,7 +23,7 @@ def post(client, url, body=None):
 def test_library_scan(svc):
     lib = svc.library
     titles = sorted(m.title for m in lib.movies)
-    assert titles == ['Direct Play (2021)', 'No Subs (1999)', 'Test Movie (2020)']
+    assert titles == ['Direct Play (2021)', 'Embedded Subs (2018)', 'No Subs (1999)', 'Test Movie (2020)']
     movie = by_title(svc, 'Test Movie')
     assert movie.group == 'main' and movie.has_srt and movie.clip_title == 'Test Movie (2020)'
     assert not by_title(svc, 'No Subs').has_srt

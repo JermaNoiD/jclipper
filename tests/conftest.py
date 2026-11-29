@@ -58,6 +58,19 @@ def media_root(tmp_path_factory):
         (m2 / 'Direct Play (2021).srt').write_text(SRT, encoding='utf-8')
         m3 = movies / 'main' / 'No Subs (1999)'
         make_video(str(m3 / 'No Subs (1999).mkv'), seconds=2)
+        # Subtitles only inside the file: a forced track first (must be skipped), then the full one.
+        m4 = movies / 'main' / 'Embedded Subs (2018)'
+        m4.mkdir(parents=True)
+        plain = root / 'plain.mkv'
+        make_video(str(plain))
+        (root / 'full.srt').write_text(SRT, encoding='utf-8')
+        (root / 'forced.srt').write_text('1\n00:00:01,000 --> 00:00:02,000\nSign\n', encoding='utf-8')
+        subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-i', str(plain),
+                        '-i', str(root / 'forced.srt'), '-i', str(root / 'full.srt'),
+                        '-map', '0', '-map', '1', '-map', '2', '-c', 'copy', '-c:s', 'srt',
+                        '-metadata:s:s:0', 'language=eng', '-disposition:s:0', 'forced',
+                        '-metadata:s:s:1', 'language=eng',
+                        str(m4 / 'Embedded Subs (2018).mkv')], check=True)
         s1 = tv / 'Some Show' / 'Season 1'
         make_video(str(s1 / 'Some.Show.S01E01.Pilot.1080p.WEB-DL.mkv'))
         (s1 / 'Some.Show.S01E01.Pilot.1080p.WEB-DL.en.srt').write_text(SRT, encoding='utf-8')

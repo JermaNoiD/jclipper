@@ -24,6 +24,16 @@ def _list(value: str) -> list[str]:
     return [p.strip() for p in value.split(',') if p.strip()]
 
 
+def _path_map(value: str) -> list[tuple[str, str]]:
+    """'/data/movies=/movies,/data/tv=/tv' -> [('/data/movies', '/movies'), ('/data/tv', '/tv')]."""
+    pairs = []
+    for item in _list(value):
+        remote, sep, local = item.partition('=')
+        if sep and remote.strip() and local.strip():
+            pairs.append((remote.strip().rstrip('/'), local.strip().rstrip('/')))
+    return pairs
+
+
 @dataclass
 class Config:
     movies_dir: str = '/movies'
@@ -53,12 +63,20 @@ class Config:
     s3_public_url: str = ''
     share_expiry_days: float = 0
 
+    bazarr_url: str = ''
+    bazarr_api_key: str = ''
+    bazarr_path_map: list = field(default_factory=list)  # [(bazarr_prefix, local_prefix), ...]
+
     ffmpeg_log: bool = False
     scan_log: bool = False
 
     @property
     def s3_enabled(self) -> bool:
         return all([self.s3_endpoint, self.s3_region, self.s3_bucket, self.s3_key, self.s3_secret])
+
+    @property
+    def bazarr_enabled(self) -> bool:
+        return bool(self.bazarr_url and self.bazarr_api_key)
 
     @property
     def meta_dir(self) -> str:
@@ -93,6 +111,9 @@ class Config:
             s3_link_format=os.getenv('S3_LINK_FORMAT', 'presigned').strip().lower() or 'presigned',
             s3_public_url=os.getenv('S3_PUBLIC_URL', '').strip(),
             share_expiry_days=max(0, _int('SHARE_EXPIRY_DAYS', 0)),
+            bazarr_url=os.getenv('BAZARR_URL', '').strip().rstrip('/'),
+            bazarr_api_key=os.getenv('BAZARR_API_KEY', '').strip(),
+            bazarr_path_map=_path_map(os.getenv('BAZARR_PATH_MAP', '')),
             ffmpeg_log=_bool('FFMPEG_LOG_ENABLED', False),
             scan_log=_bool('STARTUP_SCAN_LOG_ENABLED', False),
         )

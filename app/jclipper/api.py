@@ -67,6 +67,90 @@ def library_rescan():
     return jsonify(started=started, scanning=True), 202
 
 
+@bp.get('/library/subtitles')
+def library_subtitles():
+    """Subtitle state of every video without an external .srt, plus background-check progress.
+
+    The Movies/season pages poll this while the post-scan check runs, to update rows in place."""
+    svc = services()
+    subs = svc.subtitles
+    states = {m.id: {'state': m.sub_state, 'available': m.available, 'ready': m.has_srt}
+              for m in svc.library.all_media() if m.sub_state != 'external'}
+    return jsonify(probing=subs.probing, checked=subs.probe_done, total=subs.probe_total, states=states)
+
+
+# ----- subtitles (embedded tracks / Bazarr) --------------------------------------
+
+def _subtitle_status(svc, m) -> dict:
+    return svc.subtitles.status(m, bazarr_enabled=svc.bazarr.enabled)
+
+
+@bp.get('/media/<media_id>/subtitles')
+def media_subtitles(media_id):
+    svc = services()
+    m = _media(media_id)
+    svc.subtitles.check(m)
+    return jsonify(_subtitle_status(svc, m))
+
+
+@bp.post('/media/<media_id>/subtitles/extract')
+def media_subtitles_extract(media_id):
+    svc = services()
+    m = _media(media_id)
+    if svc.subtitles.check(m) != 'embedded' and not m.has_srt:
+        raise ApiError('This video has no embedded text subtitles in your language.', 409)
+    svc.subtitles.extract(m)
+    return jsonify(_subtitle_status(svc, m)), 202
+
+
+@bp.post('/subtitles/extract')
+def subtitles_extract_many():
+    """Queue extraction for several videos (e.g. every episode a show-wide search needs)."""
+    svc = services()
+    ids = _body().get('ids') or []
+    if not isinstance(ids, list) or len(ids) > 500:
+        raise ApiError('Send up to 500 media IDs.')
+    queued = 0
+    for media_id in ids:
+        m = svc.library.get(str(media_id))
+        if m and not m.has_srt and svc.subtitles.check(m) == 'embedded':
+            svc.subtitles.extract(m)
+            queued += 1
+    return jsonify(queued=queued), 202
+
+
+@bp.post('/subtitles/status')
+def subtitles_status_many():
+    """Bulk progress for /subtitles/extract: counts of ready / failed / pending videos."""
+    svc = services()
+    ids = _body().get('ids') or []
+    if not isinstance(ids, list) or len(ids) > 500:
+        raise ApiError('Send up to 500 media IDs.')
+    ready = failed = pending = 0
+    for media_id in ids:
+        m = svc.library.get(str(media_id))
+        task = svc.subtitles.task(m) if m else None
+        if m and m.has_srt:
+            ready += 1
+        elif not m or (task and task.state == 'error') or m.sub_state not in ('embedded', 'unknown'):
+            failed += 1
+        else:
+            pending += 1
+    return jsonify(ready=ready, failed=failed, pending=pending)
+
+
+@bp.post('/media/<media_id>/subtitles/bazarr')
+def media_subtitles_bazarr(media_id):
+    svc = services()
+    if not svc.bazarr.enabled:
+        raise ApiError('Bazarr is not configured (BAZARR_URL, BAZARR_API_KEY).', 404)
+    m = _media(media_id)
+    if m.has_srt:
+        raise ApiError('This video already has subtitles.', 409)
+    svc.bazarr.fetch(m)
+    return jsonify(_subtitle_status(svc, m)), 202
+
+
 # ----- previews ---------------------------------------------------------------
 
 @bp.get('/media/<media_id>/preview')

@@ -29,6 +29,7 @@ Using Docker Compose:
 All configuration lives in `.env` (loaded via `env_file`). Key values:
 - `MOVIES_DIR`, `TV_SHOWS_DIRS`, `OUTPUT_DIR`: paths inside the container. Map your host dirs to these in the compose `volumes`.
 - `S3_*`: enable share links (leave blank to disable). `S3_LINK_FORMAT=basic` (public bucket) gives rich share pages; `presigned` works with private buckets but only shares the file and expires within 7 days. `SHARE_EXPIRY_DAYS` sets the default link expiry (0 = never); `S3_PUBLIC_URL` overrides the public base URL.
+- `BAZARR_URL`, `BAZARR_API_KEY`, `BAZARR_PATH_MAP`: optional Bazarr connection for fetching missing subtitles (see below).
 - `EXCLUDED_FOLDERS`: comma-separated folder names to skip when scanning (e.g. `@eaDir` on Synology).
 - `MAX_CONCURRENT_JOBS`, `MAX_CLIP_SECONDS`, `GIF_FPS`: encoding limits and GIF frame rate.
 - `FFMPEG_LOG_ENABLED`, `STARTUP_SCAN_LOG_ENABLED`: extra console logging.
@@ -37,9 +38,15 @@ All configuration lives in `.env` (loaded via `env_file`). Key values:
 
 ### 1. Pick a movie or episode
 Choose **Movies** or **TV Shows** (Show → Season → Episode). The library is scanned at startup; use **Rescan library** on the home page after adding media.
-Videos need a matching `.srt` next to them (`Movie.srt` or `Movie.en.srt`; `DEFAULT_LANGUAGE` is preferred). Videos without one are greyed out with a *No subtitles* tag. This matches a Plex-style library layout.
 
-For TV shows, **Search all subtitles** finds a quote across every episode of a show (or one season) and jumps straight to it.
+The Movies page filters by library folder, **year** (single years or whole decades), and **subtitle availability**, and sorts by title or year. Season pages filter by subtitle availability too. Filters are remembered.
+
+#### Where subtitles come from
+1. **An `.srt` next to the video** (`Movie.srt` or `Movie.en.srt`; `DEFAULT_LANGUAGE` is preferred). This matches a Plex-style library layout.
+2. **Subtitles embedded in the video file.** After each scan, JClipper checks videos without an `.srt` for a text subtitle track in your language (it reads only the file header, and the results are cached). These show an **Embedded** badge. The first time you open one, JClipper reads the track out of the file, which can take a minute or two for large files since the whole file has to be read, and keeps a copy in `OUTPUT_DIR/.jclipper/subs/`. After that it opens instantly. Your library is never written to. Forced (signs-only) tracks are skipped, and regular tracks are preferred over SDH.
+3. **Bazarr** (optional). Videos with no usable subtitles (none at all, or only picture-based PGS/VobSub subtitles, which can't be searched) get a **Find** button that asks Bazarr to download subtitles. Set `BAZARR_URL` and `BAZARR_API_KEY`; JClipper matches videos to Radarr/Sonarr by file path (`BAZARR_PATH_MAP` translates paths if the containers mount the library differently). Bazarr saves the `.srt` next to the video, and JClipper picks it up.
+
+For TV shows, **Search all subtitles** finds a quote across every episode of a show (or one season) and jumps straight to it. If some episodes only have embedded subtitles, **Read them now** makes them searchable.
 
 ### 2. Select the lines
 Search for a quote (Enter / Shift+Enter cycles through matches), click the first line, then click the last line. A single line is a valid clip too. Shift-click extends a selection, Esc clears it. **Continue** opens the editor (the preview starts rendering right away).

@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% from '_macros.html' import breadcrumbs, search_box, empty_state %}
+{% from '_macros.html' import breadcrumbs, empty_state, media_row with context %}
 {% block title %}{{ show.name }} · {{ season.name }}{% endblock %}
 {% block content %}
 <main class="page">
@@ -11,28 +11,57 @@
         </div>
         <a href="{{ url_for('views.tv_search', show_id=show.id, season=season.id) }}" class="btn btn-primary"><i class="fas fa-magnifying-glass"></i> Search this season</a>
     </div>
-    {{ search_box('Filter episodes…', '#episode-list', counter='#ep-count', empty='#ep-empty') }}
+    <div class="flex flex-col gap-2 sm:flex-row">
+        <div class="relative flex-1">
+            <i class="fas fa-magnifying-glass pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400"></i>
+            <input type="search" id="f-search" class="search" placeholder="Filter episodes…" autocomplete="off" spellcheck="false" data-search aria-label="Filter episodes">
+        </div>
+        <select id="f-subs" class="input sm:w-48" aria-label="Subtitles">
+            <option value="">All episodes</option>
+            <option value="available">Subtitles available</option>
+            <option value="missing">Subtitles missing</option>
+        </select>
+    </div>
     <div class="card mt-4 overflow-hidden">
         <ul class="list" id="episode-list">
-            {% for ep, label in episodes %}
-            <li data-name="{{ label | lower }}">
-                {% if ep.has_srt %}
-                <a href="{{ url_for('views.subtitles', media_id=ep.id) }}" class="list-row">
-                    <i class="fas fa-circle-play text-gray-400"></i>
-                    <span class="flex-1 truncate">{{ label }}</span>
-                    <i class="fas fa-chevron-right text-xs text-gray-400"></i>
-                </a>
-                {% else %}
-                <div class="list-row list-row-disabled" title="No matching .srt file for this episode">
-                    <i class="fas fa-circle-play text-gray-400"></i>
-                    <span class="flex-1 truncate">{{ label }}</span>
-                    <span class="badge badge-red">No subtitles</span>
-                </div>
-                {% endif %}
-            </li>
-            {% endfor %}
+            {% for ep, label in episodes %}{{ media_row(ep, label, 'fa-circle-play', sort=loop.index0) }}{% endfor %}
         </ul>
-        <div id="ep-empty" class="hidden">{{ empty_state('fa-magnifying-glass', 'No episodes match') }}</div>
+        <div id="ep-empty" class="hidden">{{ empty_state('fa-filter-circle-xmark', 'No episodes match') }}</div>
     </div>
 </main>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+    const KEY = 'jc.episodes.subs';
+    const list = document.getElementById('episode-list');
+    const rows = Array.from(list.children);
+    const search = document.getElementById('f-search');
+    const subs = document.getElementById('f-subs');
+    subs.value = localStorage.getItem(KEY) || '';
+    const missing = (s) => s === 'image' || s === 'none';
+    function apply() {
+        const terms = JC.norm(search.value).split(' ').filter(Boolean);
+        let shown = 0, without = 0;
+        rows.forEach((r) => {
+            const s = r.dataset.state;
+            if (missing(s)) without++;
+            const ok = terms.every((t) => r.dataset.name.includes(t)) &&
+                (!subs.value || (subs.value === 'missing') === missing(s));
+            r.classList.toggle('hidden', !ok);
+            if (ok) shown++;
+        });
+        document.getElementById('ep-count').textContent =
+            (shown === rows.length ? rows.length + ' episodes' : shown + ' of ' + rows.length + ' episodes') +
+            (without ? ' · ' + without + ' without usable subtitles' : '');
+        document.getElementById('ep-empty').classList.toggle('hidden', shown > 0);
+        localStorage.setItem(KEY, subs.value);
+    }
+    search.addEventListener('input', JC.debounce(apply, 80));
+    subs.addEventListener('change', apply);
+    list.addEventListener('jc:sub-state', () => setTimeout(apply, 0));
+    apply();
+    JC.watchSubtitleStates(list, apply);
+})();
+</script>
 {% endblock %}

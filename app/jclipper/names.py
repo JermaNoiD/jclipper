@@ -72,6 +72,21 @@ def format_size(num_bytes: int) -> str:
 # Display names
 # ---------------------------------------------------------------------------
 
+def extract_year(name: str) -> int | None:
+    """Release year from a movie folder/file name.
+
+    'Heat (1995)' -> 1995, 'Blade Runner 2049 (2017)' -> 2017, 'Heat.1995.1080p' -> 1995,
+    '2012.2009.1080p' -> 2009. A '(YYYY)' wins; otherwise the last year-like token that isn't
+    the very first word (titles like '1917' or '2012').
+    """
+    paren = re.findall(r'\(((?:19|20)\d{2})\)', name)
+    if paren:
+        return int(paren[-1])
+    years = [int(m.group(1)) for m in re.finditer(r'(?:^|[\s._\[-])((?:19|20)\d{2})(?=$|[\s._\]-])', name)
+             if m.start(1) > 0]
+    return years[-1] if years else None
+
+
 def clean_movie_name(name: str) -> str:
     """'The.Matrix.1999.1080p.BluRay' -> 'The Matrix 1999'. Keeps '(1999)' style names intact."""
     name = re.sub(r'\.', ' ', name)

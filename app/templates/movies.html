@@ -1,65 +1,200 @@
 {% extends 'base.html' %}
-{% from '_macros.html' import breadcrumbs, search_box, empty_state %}
+{% from '_macros.html' import breadcrumbs, empty_state, media_row with context %}
 {% block title %}Movies{% endblock %}
 {% block content %}
 <main class="page">
     {{ breadcrumbs([], 'Movies') }}
     <div class="mb-4 flex flex-wrap items-end justify-between gap-2">
-        <h1 class="page-title">Movies</h1>
-        <span id="movie-count" class="page-subtitle"></span>
-    </div>
-    <div class="space-y-3">
-        {{ search_box('Search movies…', '#movie-list', counter='#movie-count', empty='#movie-empty') }}
-        {% if groups | length > 1 %}
-        <div class="flex flex-wrap gap-2" id="group-chips">
-            <button type="button" class="chip" aria-pressed="true" data-group="">All</button>
-            {% for g in groups %}<button type="button" class="chip" aria-pressed="false" data-group="{{ g }}">{{ g }}</button>{% endfor %}
+        <div>
+            <h1 class="page-title">Movies</h1>
+            <p class="page-subtitle" id="movie-summary">{{ movies | length }} movies</p>
         </div>
-        {% endif %}
     </div>
+
+    {% if movies %}
+    <section class="card card-body space-y-3" aria-label="Filters">
+        <div class="relative">
+            <i class="fas fa-magnifying-glass pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400"></i>
+            <input type="search" id="f-search" class="search" placeholder="Search movies…" autocomplete="off" spellcheck="false" data-search aria-label="Search movies">
+            <span class="kbd pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 sm:inline-block">/</span>
+        </div>
+        <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-end">
+            {% if groups | length > 1 %}
+            <label class="col-span-2 sm:col-auto">
+                <span class="label text-xs">Library</span>
+                <span class="seg w-full sm:w-auto" id="f-group">
+                    <button type="button" class="seg-btn flex-1" aria-pressed="true" data-value="">All</button>
+                    {% for g in groups %}<button type="button" class="seg-btn flex-1 capitalize" aria-pressed="false" data-value="{{ g }}">{{ g }}</button>{% endfor %}
+                </span>
+            </label>
+            {% endif %}
+            <label>
+                <span class="label text-xs">Year</span>
+                <select id="f-year" class="input py-1.5 text-sm sm:w-40">
+                    <option value="">Any year</option>
+                    {% set ns = namespace(decade=None) %}
+                    {% for y in years %}
+                        {% set d = (y // 10) * 10 %}
+                        {% if d != ns.decade %}
+                            {% if ns.decade is not none %}</optgroup>{% endif %}
+                            <optgroup label="{{ d }}s"><option value="d{{ d }}">All {{ d }}s</option>
+                            {% set ns.decade = d %}
+                        {% endif %}
+                        <option value="y{{ y }}">{{ y }}</option>
+                    {% endfor %}
+                    {% if ns.decade is not none %}</optgroup>{% endif %}
+                    <option value="none">Unknown year</option>
+                </select>
+            </label>
+            <label>
+                <span class="label text-xs">Subtitles</span>
+                <select id="f-subs" class="input py-1.5 text-sm sm:w-48">
+                    <option value="">Any</option>
+                    <option value="available">Available</option>
+                    <option value="ready">Ready now</option>
+                    <option value="embedded">Embedded in video</option>
+                    <option value="missing">Missing</option>
+                </select>
+            </label>
+            <label class="col-span-2 sm:col-auto">
+                <span class="label text-xs">Sort</span>
+                <select id="f-sort" class="input py-1.5 text-sm sm:w-44">
+                    <option value="title">Title (A–Z)</option>
+                    <option value="year-desc">Newest first</option>
+                    <option value="year-asc">Oldest first</option>
+                </select>
+            </label>
+            <button type="button" id="f-reset" class="btn btn-ghost btn-sm col-span-2 hidden sm:col-auto sm:mb-0.5"><i class="fas fa-xmark"></i> Clear filters</button>
+        </div>
+        <div id="probe-status" class="hidden items-center gap-3 text-xs text-gray-500 dark:text-gray-400">
+            <i class="fas fa-spinner fa-spin"></i>
+            <span class="flex-1">Checking videos for embedded subtitles… <span class="tabular-nums" data-count></span></span>
+            <span class="progress w-24"><span class="progress-bar" style="width:0%" data-bar></span></span>
+        </div>
+    </section>
+
     <div class="card mt-4 overflow-hidden">
-        {% if movies %}
         <ul class="list" id="movie-list">
             {% for m in movies %}
-            <li data-name="{{ (m.title ~ ' ' ~ m.group) | lower }}" data-group="{{ m.group }}">
-                {% if m.has_srt %}
-                <a href="{{ url_for('views.subtitles', media_id=m.id) }}" class="list-row">
-                    <i class="fas fa-film text-gray-400"></i>
-                    <span class="flex-1 truncate">{{ m.title }}</span>
-                    {% if m.group %}<span class="badge">{{ m.group }}</span>{% endif %}
-                    <i class="fas fa-chevron-right text-xs text-gray-400"></i>
-                </a>
-                {% else %}
-                <div class="list-row list-row-disabled" title="No matching .srt file next to this video">
-                    <i class="fas fa-film text-gray-400"></i>
-                    <span class="flex-1 truncate">{{ m.title }}</span>
-                    {% if m.group %}<span class="badge">{{ m.group }}</span>{% endif %}
-                    <span class="badge badge-red">No subtitles</span>
-                </div>
-                {% endif %}
-            </li>
+            {{ media_row(m, m.bare_title, 'fa-film', sort=loop.index0) }}
             {% endfor %}
         </ul>
-        <div id="movie-empty" class="hidden">{{ empty_state('fa-magnifying-glass', 'No movies match your search') }}</div>
-        {% else %}
-        {{ empty_state('fa-film', 'No movies found', 'Check that MOVIES_DIR is mapped to your movie library, then rescan from the home page.') }}
-        {% endif %}
+        <div id="movie-empty" class="hidden">
+            {{ empty_state('fa-filter-circle-xmark', 'No movies match', 'Try a different search or clear the filters.') }}
+        </div>
     </div>
+    {% else %}
+    <div class="card">{{ empty_state('fa-film', 'No movies found', 'Check that MOVIES_DIR is mapped to your movie library, then rescan from the home page.') }}</div>
+    {% endif %}
 </main>
 {% endblock %}
 {% block scripts %}
+{% if movies %}
 <script>
-    (function () {
-        const chips = document.getElementById('group-chips');
-        const list = document.getElementById('movie-list');
-        if (!chips || !list) return;
-        chips.addEventListener('click', (e) => {
-            const chip = e.target.closest('[data-group]');
-            if (!chip) return;
-            chips.querySelectorAll('[data-group]').forEach((c) => c.setAttribute('aria-pressed', String(c === chip)));
-            list.dataset.group = chip.dataset.group;
-            list.dispatchEvent(new Event('jc:filter'));
+(function () {
+    const KEY = 'jc.movies.filters';
+    const $ = (id) => document.getElementById(id);
+    const list = $('movie-list');
+    const rows = Array.from(list.children);
+    const total = rows.length;
+    const groupSeg = $('f-group');
+    const f = Object.assign({ q: '', group: '', year: '', subs: '', sort: 'title' }, JSON.parse(localStorage.getItem(KEY) || '{}'));
+    f.q = '';  // the search box starts empty on each visit
+
+    const AVAILABLE = ['ready', 'embedded', 'unknown'];
+    const subsMatch = {
+        '': () => true,
+        available: (s) => AVAILABLE.includes(s),
+        ready: (s) => s === 'ready',
+        embedded: (s) => s === 'embedded',
+        missing: (s) => s === 'image' || s === 'none',
+    };
+    function yearMatch(y) {
+        if (!f.year) return true;
+        if (f.year === 'none') return !y;
+        if (!y) return false;
+        return f.year[0] === 'd' ? Math.floor(y / 10) * 10 === Number(f.year.slice(1)) : y === Number(f.year.slice(1));
+    }
+
+    let sorted = 'title';
+    function sortRows() {
+        if (sorted === f.sort) return;
+        const by = {
+            title: (a, b) => a.dataset.sort - b.dataset.sort,
+            'year-desc': (a, b) => (Number(b.dataset.year) || 0) - (Number(a.dataset.year) || 0) || a.dataset.sort - b.dataset.sort,
+            'year-asc': (a, b) => (Number(a.dataset.year) || 9999) - (Number(b.dataset.year) || 9999) || a.dataset.sort - b.dataset.sort,
+        }[f.sort];
+        const frag = document.createDocumentFragment();
+        rows.slice().sort(by).forEach((r) => frag.appendChild(r));
+        list.appendChild(frag);
+        sorted = f.sort;
+    }
+
+    function apply() {
+        const terms = JC.norm(f.q).split(' ').filter(Boolean);
+        const sub = subsMatch[f.subs] || subsMatch[''];
+        let shown = 0, ready = 0, missing = 0;
+        rows.forEach((r) => {
+            const s = r.dataset.state;
+            if (s === 'image' || s === 'none') missing++; else if (s !== 'unknown') ready++;
+            const ok = terms.every((t) => r.dataset.name.includes(t)) && (!f.group || r.dataset.group === f.group) &&
+                yearMatch(Number(r.dataset.year) || 0) && sub(s);
+            r.classList.toggle('hidden', !ok);
+            if (ok) shown++;
         });
-    })();
+        sortRows();
+        const parts = [shown === total ? total.toLocaleString() + ' movies' : shown.toLocaleString() + ' of ' + total.toLocaleString() + ' movies'];
+        if (missing) parts.push(missing.toLocaleString() + ' without usable subtitles');
+        $('movie-summary').textContent = parts.join(' · ');
+        $('movie-empty').classList.toggle('hidden', shown > 0);
+        $('f-reset').classList.toggle('hidden', !(f.q || f.group || f.year || f.subs || f.sort !== 'title'));
+        const { q, ...saved } = f;
+        localStorage.setItem(KEY, JSON.stringify(saved));
+    }
+
+    function syncControls() {
+        $('f-search').value = f.q;
+        $('f-year').value = [...$('f-year').options].some((o) => o.value === f.year) ? f.year : (f.year = '');
+        $('f-subs').value = f.subs;
+        $('f-sort').value = f.sort;
+        if (groupSeg) {
+            if (![...groupSeg.children].some((b) => b.dataset.value === f.group)) f.group = '';
+            groupSeg.querySelectorAll('[data-value]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.value === f.group)));
+        }
+    }
+
+    $('f-search').addEventListener('input', JC.debounce((e) => { f.q = e.target.value; apply(); }, 80));
+    $('f-year').addEventListener('change', (e) => { f.year = e.target.value; apply(); });
+    $('f-subs').addEventListener('change', (e) => { f.subs = e.target.value; apply(); });
+    $('f-sort').addEventListener('change', (e) => { f.sort = e.target.value; apply(); });
+    if (groupSeg) groupSeg.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-value]');
+        if (!b) return;
+        f.group = b.dataset.value;
+        syncControls();
+        apply();
+    });
+    $('f-reset').addEventListener('click', () => {
+        Object.assign(f, { q: '', group: '', year: '', subs: '', sort: 'title' });
+        syncControls();
+        apply();
+    });
+
+    syncControls();
+    apply();
+
+    const probe = $('probe-status');
+    JC.watchSubtitleStates(list, apply, (data) => {
+        const active = data.probing && data.total;
+        probe.classList.toggle('hidden', !active);
+        probe.classList.toggle('flex', !!active);
+        if (active) {
+            probe.querySelector('[data-count]').textContent = data.checked + ' of ' + data.total;
+            probe.querySelector('[data-bar]').style.width = Math.round(100 * data.checked / data.total) + '%';
+        }
+    });
+    list.addEventListener('jc:sub-state', () => setTimeout(apply, 0));
+})();
 </script>
+{% endif %}
 {% endblock %}
