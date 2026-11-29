@@ -52,10 +52,10 @@
         <div class="card-body space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <h2 class="card-title"><i class="fas fa-link mr-2 text-gray-400"></i>Share link</h2>
-                <span id="share-status" class="hint"></span>
+                <span class="flex items-center gap-3"><span id="share-status" class="hint"></span><a href="{{ url_for('views.shares_page') }}" class="hint hover:underline">All shares</a></span>
             </div>
             <div id="share-none" class="hidden space-y-3">
-                <p class="text-sm text-gray-600 dark:text-gray-300">{% if s3_public %}Upload this clip to S3 and get a public link with a preview card (Discord, Messenger, iMessage) and a page with Download and Copy link buttons.{% else %}Upload this clip to S3 and get a temporary download link (presigned links last at most 7 days).{% endif %}</p>
+                <p class="text-sm text-gray-600 dark:text-gray-300">{% if s3_public %}Upload this clip to S3 and get a public link with a preview card (Discord, iMessage) and a page with Download and Copy link buttons.{% else %}Upload this clip to S3 and get a temporary download link (presigned links last at most 7 days).{% endif %}</p>
             </div>
             <div id="share-active" class="hidden space-y-3">
                 <div class="flex gap-2">

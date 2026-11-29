@@ -4,7 +4,7 @@ from __future__ import annotations
 from flask import Blueprint, abort, jsonify, request, url_for
 
 from . import media as ff
-from . import services
+from . import services, shares
 from .names import parse_timestamp
 from .s3 import S3Error
 
@@ -202,12 +202,19 @@ def clip_link(name):
 
 @bp.post('/clips/<name>/share')
 def clip_share(name):
-    """Create or update a share. Body: {"expires_days": 0 for never | N}."""
+    """Create or update a share. Body: {"expires_days": 0 for never | N}.
+
+    Without expires_days an existing share keeps its expiry (used by Repair on the Shares page).
+    Missing files are re-uploaded either way."""
     svc = services()
     c = _clip(name)
     body = _body()
+    current = svc.s3.share_info(c)
     try:
-        expires = svc.s3.expiry_from_days(body.get('expires_days', svc.config.share_expiry_days))
+        if 'expires_days' not in body and current:
+            expires = current.get('expires')
+        else:
+            expires = svc.s3.expiry_from_days(body.get('expires_days', svc.config.share_expiry_days))
         info = svc.s3.share(c, expires)
     except S3Error as e:
         raise ApiError(str(e), 502 if 'Upload' in str(e) or 'configured' in str(e) else 400) from e
@@ -248,6 +255,64 @@ def clips_clear():
         raise ApiError(f'Deleted {deleted} clips, {failed} could not be deleted.', 500)
     return jsonify(deleted=deleted,
                    warning=f'{s3_failed} shared links will be removed from S3 on the next retry.' if s3_failed else None)
+
+
+# ----- shares (bucket management) ----------------------------------------------
+
+def _require_s3(svc):
+    if not svc.config.s3_enabled:
+        raise ApiError('S3 is not configured.', 404)
+
+
+@bp.get('/shares')
+def shares_list():
+    svc = services()
+    _require_s3(svc)
+    try:
+        return jsonify(shares.inventory(svc.s3))
+    except S3Error as e:
+        raise ApiError(str(e), 502) from e
+
+
+@bp.delete('/shares')
+def shares_delete():
+    """Delete a bucket folder (or one loose root object). Body: {"prefix": "..."} or {"key": "..."}."""
+    svc = services()
+    _require_s3(svc)
+    body = _body()
+    try:
+        if body.get('key'):
+            ok = svc.s3.delete_key(str(body['key']))
+            result = {'deleted': 1, 'ok': ok, 'clips': []}
+        else:
+            result = svc.s3.delete_folder(shares.validate_prefix(str(body.get('prefix', ''))))
+    except S3Error as e:
+        raise ApiError(str(e), 400 if 'Invalid' in str(e) or 'managed' in str(e) else 502) from e
+    result['warning'] = None if result['ok'] else 'S3 could not be reached; the files will be removed on the next retry.'
+    return jsonify(result)
+
+
+@bp.post('/shares/sweep')
+def shares_sweep():
+    """Remove expired shares and retry failed deletions now, instead of waiting for the sweeper."""
+    svc = services()
+    _require_s3(svc)
+    removed = svc.s3.sweep()
+    return jsonify(removed=removed, pending=len(svc.s3.pending_deletes()))
+
+
+@bp.post('/shares/assets')
+def shares_assets():
+    """Re-upload the shared page assets (_share/) if any are missing or out of date."""
+    svc = services()
+    _require_s3(svc)
+    if not svc.s3.public:
+        raise ApiError('Share pages are only used with public (basic) links.')
+    try:
+        svc.s3.ensure_assets(force=True)
+    except Exception as e:
+        raise ApiError(f'Asset sync failed: {e}', 502) from e
+    return jsonify(ok=True)
 
 
 @bp.app_errorhandler(405)

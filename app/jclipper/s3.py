@@ -66,6 +66,7 @@ class S3Uploader:
         self._pending_path = os.path.join(config.meta_dir, 's3_pending_deletes.json')
         self._sweeper: threading.Thread | None = None
         self._assets_synced = False
+        self.last_sweep: float | None = None
         self.assets_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'static', 'share')
 
     # ----- basics -------------------------------------------------------
@@ -88,6 +89,35 @@ class S3Uploader:
     def public_url(self, key: str) -> str:
         base = self.config.s3_public_url or f"{self.config.s3_endpoint.rstrip('/')}/{self.config.s3_bucket}"
         return f"{base.rstrip('/')}/{quote(key)}"
+
+    def _exists(self, key: str) -> bool:
+        try:
+            self._s3().head_object(Bucket=self.config.s3_bucket, Key=key)
+            return True
+        except Exception:
+            return False  # 404, or HEAD not allowed: uploading again is the safe answer
+
+    def list_objects(self, prefix: str = '') -> list[dict]:
+        """All objects in the bucket (under `prefix`). Raises S3Error."""
+        if not self.enabled:
+            raise S3Error('S3 is not configured.')
+        out, token = [], None
+        try:
+            while True:
+                kw = {'Bucket': self.config.s3_bucket, 'Prefix': prefix}
+                if token:
+                    kw['ContinuationToken'] = token
+                resp = self._s3().list_objects_v2(**kw)
+                for o in resp.get('Contents') or []:
+                    modified = o.get('LastModified')
+                    out.append({'key': o['Key'], 'size': int(o.get('Size') or 0),
+                                'modified': modified.timestamp() if hasattr(modified, 'timestamp') else None})
+                if not resp.get('IsTruncated'):
+                    return out
+                token = resp.get('NextContinuationToken')
+        except Exception as e:
+            log.error('S3 list failed: %s', e)
+            raise S3Error(f'Could not list the bucket: {e}') from e
 
     def _presigned(self, key: str, seconds: int) -> str:
         return self._s3().generate_presigned_url('get_object', Params={'Bucket': self.config.s3_bucket, 'Key': key},
@@ -135,12 +165,16 @@ class S3Uploader:
             bucket = self.config.s3_bucket
             s3 = self._s3()
             try:
-                if current.get('prefix') != prefix or current.get('size') != clip.size:
+                # Re-upload when the clip changed, or when its files vanished from the bucket
+                # (the bucket can be cleaned outside JClipper).
+                same = current.get('prefix') == prefix and current.get('size') == clip.size
+                upload_media = not same or not self._exists(media_key)
+                poster_w, poster_h = current.get('poster_size') or (0, 0)
+                if upload_media:
                     s3.upload_file(clip.path, bucket, media_key, ExtraArgs={
                         'ContentType': clip.mime, 'ContentDisposition': 'inline', 'CacheControl': 'public, max-age=86400'})
+                if upload_media or not poster_w or not self._exists(poster_key):
                     poster_w, poster_h = self._upload_poster(clip, poster_key)
-                else:
-                    poster_w, poster_h = current.get('poster_size') or (0, 0)
                 info = {
                     'prefix': prefix, 'media_key': media_key, 'poster_key': poster_key, 'page_key': page_key,
                     'size': clip.size, 'uploaded': current.get('uploaded') or time.time(), 'updated': time.time(),
@@ -267,6 +301,31 @@ class S3Uploader:
             self.clips.update_meta(clip.name, s3={})
         return ok
 
+    def delete_folder(self, prefix: str) -> dict:
+        """Delete everything under `prefix/` and forget any clip's share of it (Shares page)."""
+        with self._lock:
+            def inside(key: str) -> bool:
+                return bool(key) and key.startswith(prefix + '/')
+            keys = {o['key'] for o in self.list_objects(prefix + '/')}
+            owners = [c for c in self.clips.list()
+                      if (c.s3 or {}).get('prefix') == prefix or inside((c.s3 or {}).get('key') or '')]
+            for c in owners:
+                keys |= {k for k in self.keys_for(c) if inside(k)}
+            keys = sorted(keys)
+            ok = self._delete_keys(keys) if keys else True
+            for c in owners:
+                self.clips.update_meta(c.name, s3={})
+        return {'deleted': len(keys), 'ok': ok, 'clips': [c.name for c in owners]}
+
+    def delete_key(self, key: str) -> bool:
+        """Delete one loose object at the bucket root (Shares page)."""
+        if not key or '/' in key:
+            raise S3Error('Invalid key')
+        return self._delete_keys([key])
+
+    def pending_deletes(self) -> list[str]:
+        return self._read_pending()
+
     def keys_for(self, clip) -> list[str]:
         info = clip.s3 or {}
         keys = [info[k] for k in ('media_key', 'poster_key', 'page_key') if info.get(k)]
@@ -328,6 +387,7 @@ class S3Uploader:
                 self._write_pending([])
         if pending:
             self._delete_keys(pending)
+        self.last_sweep = time.time()
         return removed
 
     def start_sweeper(self, app=None) -> None:

@@ -10,6 +10,8 @@ from flask import Blueprint, abort, current_app, render_template, request, send_
 from . import media as ff
 from . import services
 from .names import parse_timestamp
+from .s3 import SWEEP_INTERVAL, S3Error
+from .shares import EXPIRING_SOON, inventory
 
 bp = Blueprint('views', __name__)
 
@@ -204,6 +206,19 @@ def clip(name):
                    'page': svc.s3.public}
     return render_template('clip.html', clip=c, source=source, log_text=svc.clips.read_log(c.name),
                            is_new=request.args.get('new') == '1', share_state=share_state)
+
+
+@bp.route('/shares')
+def shares_page():
+    svc = services()
+    if not svc.config.s3_enabled:
+        abort(404)
+    try:
+        data, error = inventory(svc.s3), None
+    except S3Error as e:
+        data, error = None, str(e)
+    return render_template('shares.html', data=data, error=error, sweep_interval=SWEEP_INTERVAL,
+                           expiring_soon=EXPIRING_SOON)
 
 
 @bp.route('/files/<name>')

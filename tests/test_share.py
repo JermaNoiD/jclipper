@@ -1,6 +1,7 @@
 """S3 share links, tested against an in-memory fake S3 client."""
 import json
 import time
+from datetime import datetime, timezone
 
 import pytest
 
@@ -37,6 +38,18 @@ class FakeS3:
 
     def generate_presigned_url(self, op, Params, ExpiresIn):
         return f"https://s3.test/{Params['Bucket']}/{Params['Key']}?X-Amz-Expires={ExpiresIn}"
+
+    def list_objects_v2(self, Bucket, Prefix='', ContinuationToken=None, page=2):
+        # Tiny pages so pagination is exercised.
+        keys = sorted(k for k in self.objects if k.startswith(Prefix))
+        start = int(ContinuationToken or 0)
+        chunk = keys[start:start + page]
+        resp = {'Contents': [{'Key': k, 'Size': len(self.objects[k]['body']),
+                              'LastModified': datetime.now(timezone.utc)} for k in chunk],
+                'IsTruncated': start + page < len(keys)}
+        if resp['IsTruncated']:
+            resp['NextContinuationToken'] = str(start + page)
+        return resp
 
 
 @pytest.fixture()
@@ -255,3 +268,154 @@ def test_existing_share_keeps_folder_and_old_pages_refresh(s3app):
     assert info['prefix'] == old_prefix and info['page_version'] == 2
     assert info['url'].endswith('/Old_%28Folder%29/clip.html')
     assert '_share/share.js' in fake.objects[f'{old_prefix}/clip.html']['body'].decode()
+
+
+# ----- Shares page (bucket inventory) ---------------------------------------------
+
+def delete(client, url, body=None):
+    return client.delete(url, data=json.dumps(body or {}), content_type='application/json')
+
+
+def by_prefix(client):
+    data = client.get('/api/shares').get_json()
+    return data, {e['prefix'] or e.get('key'): e for e in data['entries']}
+
+
+def test_inventory_classifies_bucket_contents(s3app):
+    app, fake = s3app
+    client, svc = app.test_client(), app.extensions['jclipper']
+    live = make_clip(client, svc, 'mp3')
+    soon = make_clip(client, svc, 'mp3')
+    gone = make_clip(client, svc, 'mp3')
+    broken = make_clip(client, svc, 'mp3')
+    for name, days in ((live, 30), (soon, 1), (gone, 0), (broken, 0)):
+        post(client, f'/api/clips/{name}/share', {'expires_days': days})
+    p = {n: svc.clips.get(n).s3['prefix'] for n in (live, soon, gone, broken)}
+    for k in [k for k in fake.objects if k.startswith(p[gone] + '/')]:
+        del fake.objects[k]  # whole folder cleaned out behind JClipper's back
+    del fake.objects[f'{p[broken]}/clip.mp3']  # one file missing
+    fake.objects['Stray_Folder/clip.mp4'] = {'body': b'x' * 10}
+    fake.objects['Old_Title/video_00-00-01.000_to_00-00-02.000.mp4'] = {'body': b'old'}
+    fake.objects['loose.txt'] = {'body': b'hi'}
+
+    data, e = by_prefix(client)
+    assert e[p[live]]['status'] == 'active' and e[p[live]]['clip']['name'] == live
+    assert {'clip.mp3', 'clip.html'} <= {f['name'] for f in e[p[live]]['files']}
+    assert e[p[soon]]['status'] == 'expiring'
+    assert e[p[gone]]['status'] == 'missing' and e[p[gone]]['files'] == []
+    assert e[p[broken]]['status'] == 'incomplete' and e[p[broken]]['missing'] == ['clip.mp3']
+    assert e['Stray_Folder']['status'] == 'orphan' and e['Stray_Folder']['clip'] is None
+    assert e['Old_Title']['status'] == 'legacy'
+    assert e['loose.txt']['status'] == 'orphan'
+    assert '_share' not in e and data['assets']['missing'] == []
+    assert data['problems'] == 4  # missing, incomplete, 2 orphans
+    assert data['objects'] == len(fake.objects)
+
+
+def test_expired_share_shows_until_swept(s3app):
+    app, fake = s3app
+    client, svc = app.test_client(), app.extensions['jclipper']
+    name = make_clip(client, svc, 'mp3')
+    post(client, f'/api/clips/{name}/share', {'expires_days': 1})
+    meta = svc.clips.read_meta(name)
+    meta['s3']['expires'] = time.time() - 5
+    svc.clips.write_meta(name, meta)
+    _, e = by_prefix(client)
+    assert e[meta['s3']['prefix']]['status'] == 'expired'
+    r = post(client, '/api/shares/sweep').get_json()
+    assert r['removed'] == 1
+    data, e = by_prefix(client)
+    assert data['entries'] == [] and data['last_sweep']
+
+
+def test_repair_reuploads_missing_files_and_keeps_expiry(s3app):
+    app, fake = s3app
+    client, svc = app.test_client(), app.extensions['jclipper']
+    name = make_clip(client, svc, 'mp4')
+    first = post(client, f'/api/clips/{name}/share', {'expires_days': 7}).get_json()
+    prefix = svc.clips.get(name).s3['prefix']
+    for k in [k for k in fake.objects if k.startswith(prefix + '/')]:
+        del fake.objects[k]
+    r = post(client, f'/api/clips/{name}/share')  # no expires_days: keep the current expiry
+    assert r.status_code == 200
+    assert r.get_json()['expires'] == pytest.approx(first['expires'])
+    assert {f'{prefix}/clip.mp4', f'{prefix}/clip.jpg', f'{prefix}/clip.html'} <= set(fake.objects)
+    _, e = by_prefix(client)
+    assert e[prefix]['status'] == 'active'
+
+
+def test_delete_folder_from_shares_page(s3app):
+    app, fake = s3app
+    client, svc = app.test_client(), app.extensions['jclipper']
+    name = make_clip(client, svc, 'mp3')
+    post(client, f'/api/clips/{name}/share')
+    prefix = svc.clips.get(name).s3['prefix']
+    fake.objects['Stray/a.mp4'] = {'body': b'1'}
+    fake.objects['Stray/b.jpg'] = {'body': b'2'}
+    fake.objects['loose.txt'] = {'body': b'3'}
+
+    r = delete(client, '/api/shares', {'prefix': prefix}).get_json()
+    assert r['ok'] and r['clips'] == [name] and r['warning'] is None
+    assert not any(k.startswith(prefix + '/') for k in fake.objects)
+    assert svc.clips.get(name).s3 == {} and svc.clips.get(name) is not None  # clip stays, unshared
+
+    assert delete(client, '/api/shares', {'prefix': 'Stray'}).get_json()['deleted'] == 2
+    assert delete(client, '/api/shares', {'key': 'loose.txt'}).get_json()['ok']
+    assert sorted(fake.objects) == ['_share/share.css', '_share/share.html', '_share/share.js']
+
+
+def test_forget_missing_share(s3app):
+    app, fake = s3app
+    client, svc = app.test_client(), app.extensions['jclipper']
+    name = make_clip(client, svc, 'mp3')
+    post(client, f'/api/clips/{name}/share')
+    prefix = svc.clips.get(name).s3['prefix']
+    for k in [k for k in fake.objects if k.startswith(prefix + '/')]:
+        del fake.objects[k]
+    r = delete(client, '/api/shares', {'prefix': prefix}).get_json()
+    assert r['clips'] == [name] and svc.clips.get(name).s3 == {}
+
+
+@pytest.mark.parametrize('body', [{'prefix': '_share'}, {'prefix': ''}, {'prefix': 'a/b'}, {'prefix': '..'}, {'key': 'a/b'}])
+def test_shares_delete_rejects_bad_targets(s3app, body):
+    app, fake = s3app
+    svc = app.extensions['jclipper']
+    svc.s3.ensure_assets(force=True)
+    r = delete(app.test_client(), '/api/shares', body)
+    assert r.status_code == 400
+    assert len(fake.objects) == 3
+
+
+def test_assets_resync_restores_missing_files(s3app):
+    app, fake = s3app
+    client, svc = app.test_client(), app.extensions['jclipper']
+    svc.s3.ensure_assets(force=True)
+    del fake.objects['_share/share.js']
+    data, _ = by_prefix(client)
+    assert data['assets']['missing'] == ['share.js']
+    assert post(client, '/api/shares/assets').status_code == 200
+    assert '_share/share.js' in fake.objects
+
+
+def test_shares_page_renders_and_reports_s3_errors(s3app):
+    app, fake = s3app
+    client, svc = app.test_client(), app.extensions['jclipper']
+    name = make_clip(client, svc, 'mp3')
+    post(client, f'/api/clips/{name}/share')
+    html = client.get('/shares').get_data(as_text=True)
+    assert 'id="shares-data"' in html and name in html
+    assert 'href="/shares"' in client.get('/clips').get_data(as_text=True)  # nav link
+
+    def boom(**kw):
+        raise ConnectionError('RustFS is down')
+    fake.list_objects_v2 = boom
+    r = client.get('/shares')
+    assert r.status_code == 200 and 'RustFS is down' in r.get_data(as_text=True)
+    assert client.get('/api/shares').status_code == 502
+
+
+def test_shares_page_hidden_without_s3(app):
+    client = app.test_client()
+    assert client.get('/shares').status_code == 404
+    assert client.get('/api/shares').status_code == 404
+    assert 'href="/shares"' not in client.get('/clips').get_data(as_text=True)

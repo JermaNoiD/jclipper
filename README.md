@@ -63,17 +63,27 @@ The **Share link** panel on a clip page uploads the clip to its own folder in th
 <bucket>/<clip>/clip.html  the link you share
 ```
 
-`clip.html` carries the Open Graph tags that Discord, Messenger and Apple Messages use for link previews. Its look and buttons (Download, Copy link, Share, expiry note) come from shared files in `<bucket>/_share/` (`share.css`, `share.html`, `share.js`). JClipper keeps those in sync with `app/static/share/`, so edit them there and redeploy to restyle every share page. If they're missing, a share page simply shows the clip.
+`clip.html` carries the Open Graph tags that Discord and Apple Messages use for rich link previews (Facebook Messenger reads the tags but currently won't show a card for self-hosted links). Its look and buttons (Download, Copy link, Share, expiry note) come from shared files in `<bucket>/_share/` (`share.css`, `share.html`, `share.js`). JClipper keeps those in sync with `app/static/share/`, so edit them there and redeploy to restyle every share page. If they're missing, a share page simply shows the clip.
 
-Links can expire (never, 1 day ... 1 year; default `SHARE_EXPIRY_DAYS`). Expired shares are removed from the bucket automatically. **Remove link**, deleting a clip and **Delete all** also delete its files from S3 (including uploads from older versions); if S3 is unreachable the deletion is retried later.
+Links can expire (never, 1 day ... 1 year; default `SHARE_EXPIRY_DAYS`). Expired shares are removed from the bucket automatically (checked every 10 minutes). **Remove link**, deleting a clip and **Delete all** also delete its files from S3 (including uploads from older versions); if S3 is unreachable the deletion is retried later. Re-sharing a clip re-uploads any of its files that went missing from the bucket.
+
+### 6. Managing the bucket (Shares)
+When S3 is configured, the **Shares** page lists everything in the bucket and matches it to your clips:
+
+- **Live** / **Expires soon** (within 3 days): working links, with copy, open, change expiry and delete.
+- **Expired**: past its expiry and about to be removed. Extend it or delete it now (**Clean up now** runs the cleanup immediately).
+- **Files missing** / **Gone from bucket**: files were removed from the bucket outside JClipper. **Repair** re-uploads them (keeping the link and expiry), or **Forget** stops treating the clip as shared.
+- **Not in JClipper**: files no clip refers to (for example, a clip deleted while S3 was down). Delete them one at a time or all at once.
+- **Old format**: uploads from versions before 2.1.
+
+It also shows bucket usage, deletions waiting to be retried, and the state of the shared page layout files (with **Resync**).
 
 Clip metadata, logs and thumbnails live in a hidden `.jclipper` folder inside `OUTPUT_DIR`. Clips made by older versions are still listed.
 
 ## Development
-- App code: `app/jclipper/` (Flask app factory, library scanner, FFmpeg jobs, previews, S3), templates in `app/templates/`, JS in `app/static/js/`.
+- App code: `app/jclipper/` (Flask app factory, library scanner, FFmpeg jobs, previews, S3 shares and bucket inventory), templates in `app/templates/`, JS in `app/static/js/`.
 - CSS is Tailwind, built into `app/static/dist/` (along with self-hosted Font Awesome) during the Docker build. For local work: `npm install && npm run build` (or `npm run watch`).
 - Tests (need `ffmpeg` on PATH): `pip install -r requirements-dev.txt && pytest`.
 
 ### Roadmap
 - Add GPU encoding support for final clip output (preview encoding is already GPU-accelerated)
-- Interface for managing clips stored in your S3 bucket.

@@ -1,0 +1,414 @@
+{% extends 'base.html' %}
+{% from '_macros.html' import breadcrumbs %}
+{% block title %}Shares{% endblock %}
+{% block content %}
+<main class="page-wide">
+    {{ breadcrumbs([], 'Shares') }}
+    <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div>
+            <h1 class="page-title">Shares</h1>
+            <p class="page-subtitle" id="bucket-summary">What's in the S3 bucket, and which clips it belongs to.</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+            <button type="button" id="sweep-now" class="btn btn-secondary" title="Remove expired links and retry failed deletions now"><i class="fas fa-broom"></i> Clean up now</button>
+            <button type="button" id="refresh" class="btn btn-secondary btn-icon" title="Refresh" aria-label="Refresh"><i class="fas fa-rotate"></i></button>
+        </div>
+    </div>
+
+    <div id="load-error" class="alert alert-error mb-4 hidden" role="alert">
+        <i class="fas fa-circle-exclamation mt-0.5"></i>
+        <div class="flex-1"><p class="font-medium">Couldn't read the bucket</p><p class="mt-1" data-message></p></div>
+        <button type="button" class="btn btn-secondary btn-sm" data-retry>Try again</button>
+    </div>
+
+    <div id="stats" class="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {% for key, label, icon, color in [
+            ('live', 'Live links', 'fa-link', 'text-green-600 dark:text-green-400'),
+            ('expiring', 'Expiring soon', 'fa-hourglass-half', 'text-amber-600 dark:text-amber-400'),
+            ('expired', 'Expired', 'fa-clock-rotate-left', 'text-gray-500 dark:text-gray-400'),
+            ('attention', 'Needs attention', 'fa-triangle-exclamation', 'text-red-600 dark:text-red-400'),
+        ] %}
+        <button type="button" class="card card-body flex items-center gap-3 text-left transition hover:border-gray-300 dark:hover:border-gray-600" data-stat="{{ key }}">
+            <i class="fas {{ icon }} {{ color }} text-xl"></i>
+            <span><span class="block text-2xl font-semibold tabular-nums" data-value>–</span><span class="hint">{{ label }}</span></span>
+        </button>
+        {% endfor %}
+    </div>
+
+    <div id="notices" class="mb-4 space-y-2"></div>
+
+    <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div class="relative flex-1">
+            <i class="fas fa-magnifying-glass pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400"></i>
+            <input type="search" id="share-search" class="search" placeholder="Search shares…" autocomplete="off" spellcheck="false" data-search aria-label="Search shares">
+            <span class="kbd pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 sm:inline-block">/</span>
+        </div>
+        <div class="flex flex-wrap gap-2" id="status-chips">
+            {% for key, label in [('', 'All'), ('live', 'Live'), ('expiring', 'Expiring'), ('expired', 'Expired'), ('attention', 'Needs attention'), ('legacy', 'Old format')] %}
+            <button type="button" class="chip" aria-pressed="{{ 'true' if not key else 'false' }}" data-filter="{{ key }}">{{ label }} <span class="opacity-60" data-count></span></button>
+            {% endfor %}
+        </div>
+    </div>
+
+    <div class="card mt-4 overflow-hidden">
+        <div id="share-list" class="list"></div>
+        <div id="share-empty" class="hidden"></div>
+    </div>
+
+    <section id="assets-card" class="card mt-4 hidden">
+        <div class="card-body flex flex-wrap items-start justify-between gap-3">
+            <div class="min-w-0">
+                <h2 class="card-title"><i class="fas fa-palette mr-2 text-gray-400"></i>Share page layout</h2>
+                <p class="hint mt-1">Every share page loads its look and buttons from <span class="font-mono">_share/</span> in the bucket. Without these files, pages fall back to just the video.</p>
+                <div class="mt-2 flex flex-wrap gap-2" data-files></div>
+            </div>
+            <button type="button" id="assets-sync" class="btn btn-secondary"><i class="fas fa-arrows-rotate"></i> Resync</button>
+        </div>
+    </section>
+
+    <p class="hint mt-4" id="footnote"></p>
+</main>
+
+<dialog id="expiry-dialog" class="w-full max-w-sm rounded-xl border border-gray-200 bg-white p-0 text-gray-900 shadow-xl dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100">
+    <form method="dialog" class="p-5">
+        <h2 class="text-lg font-semibold">Change expiry</h2>
+        <p class="mt-1 text-sm text-gray-600 dark:text-gray-300" data-title></p>
+        <label class="mt-4 block">
+            <span class="label">Link expires</span>
+            <select class="input" data-select>
+                {% for d, l in [(0, 'Never'), (1, 'In 1 day'), (7, 'In 7 days'), (30, 'In 30 days'), (90, 'In 90 days'), (365, 'In 1 year')] %}
+                <option value="{{ d }}">{{ l }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <p class="hint mt-2" data-current></p>
+        <div class="mt-5 flex justify-end gap-2">
+            <button value="cancel" class="btn btn-secondary">Cancel</button>
+            <button value="ok" class="btn btn-primary">Save</button>
+        </div>
+    </form>
+</dialog>
+{% endblock %}
+{% block scripts %}
+<script id="shares-data" type="application/json">{{ {'data': data, 'error': error, 'sweepInterval': sweep_interval, 'expiringSoon': expiring_soon} | tojson }}</script>
+<script>
+(function () {
+    const boot = JSON.parse(document.getElementById('shares-data').textContent);
+    const $ = (id) => document.getElementById(id);
+    const esc = JC.escapeHtml;
+    const list = $('share-list');
+    let data = boot.data;
+    let filter = '';
+
+    const STATUS = {
+        active:     { label: 'Live',              badge: 'badge-green', group: 'live' },
+        expiring:   { label: 'Expires soon',      badge: 'badge-amber', group: 'live' },
+        expired:    { label: 'Expired',           badge: '',            group: 'expired' },
+        incomplete: { label: 'Files missing',     badge: 'badge-red',   group: 'attention' },
+        missing:    { label: 'Gone from bucket',  badge: 'badge-red',   group: 'attention' },
+        orphan:     { label: 'Not in JClipper',   badge: 'badge-amber', group: 'attention' },
+        legacy:     { label: 'Old format',        badge: '',            group: 'legacy' },
+    };
+    const inGroup = (e, f) => !f || STATUS[e.status].group === f || (f === 'expiring' && e.status === 'expiring');
+
+    // ----- formatting -------------------------------------------------------------
+    function size(n) {
+        if (!n) return '0 B';
+        const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+        const i = Math.min(u.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
+        return (n / Math.pow(1024, i)).toFixed(i ? 1 : 0) + ' ' + u[i];
+    }
+    function date(ts) {
+        return new Date(ts * 1000).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    }
+    function rel(ts) {
+        const d = ts - Date.now() / 1000;
+        const a = Math.abs(d);
+        const units = [['year', 31536000], ['month', 2592000], ['week', 604800], ['day', 86400], ['hour', 3600], ['minute', 60]];
+        for (const [u, s] of units) {
+            if (a >= s) { const n = Math.floor(a / s); const t = n + ' ' + u + (n === 1 ? '' : 's'); return d > 0 ? 'in ' + t : t + ' ago'; }
+        }
+        return d > 0 ? 'in under a minute' : 'just now';
+    }
+    const clipUrl = (name) => '/clips/' + encodeURIComponent(name);
+
+    // ----- rendering --------------------------------------------------------------
+    function expiryText(e) {
+        if (e.status === 'expired') return '<span class="text-red-600 dark:text-red-400">Expired ' + esc(rel(e.expires)) + '</span> · removed automatically within ' + Math.round(boot.sweepInterval / 60) + ' min';
+        if (e.expires) return '<span title="' + esc(date(e.expires)) + '">Expires ' + esc(rel(e.expires)) + '</span>';
+        if (e.clip && STATUS[e.status].group !== 'legacy' && e.status !== 'orphan') return 'Never expires';
+        return '';
+    }
+    function thumb(e) {
+        const poster = e.files.find((f) => f.name === 'clip.jpg' && f.url);
+        if (e.clip && !e.clip.is_audio) return '<img src="/thumbs/' + encodeURIComponent(e.clip.name) + '.jpg" alt="" loading="lazy" class="h-full w-full object-cover" onerror="this.remove()">';
+        if (poster) return '<img src="' + esc(poster.url) + '" alt="" loading="lazy" class="h-full w-full object-cover" onerror="this.remove()">';
+        const icon = e.clip && e.clip.is_audio ? 'fa-music' : e.prefix ? 'fa-folder' : 'fa-file';
+        return '<i class="fas ' + icon + ' text-xl text-gray-400"></i>';
+    }
+    function actions(e, i) {
+        const b = [];
+        const live = ['active', 'expiring', 'incomplete'].includes(e.status);
+        if (e.url && live) b.push('<button type="button" class="btn btn-ghost btn-sm" data-act="copy" data-i="' + i + '" title="Copy link"><i class="fas fa-copy"></i><span class="sr-only">Copy link</span></button>');
+        if (e.url && live && data.public) b.push('<a class="btn btn-ghost btn-sm" href="' + esc(e.url) + '" target="_blank" rel="noopener" title="Open share page"><i class="fas fa-arrow-up-right-from-square"></i><span class="sr-only">Open</span></a>');
+        if (e.clip && ['incomplete', 'missing'].includes(e.status)) b.push('<button type="button" class="btn btn-secondary btn-sm" data-act="repair" data-i="' + i + '" title="Upload the missing files again"><i class="fas fa-wrench"></i> Repair</button>');
+        if (e.clip && ['active', 'expiring', 'expired', 'incomplete'].includes(e.status)) b.push('<button type="button" class="btn btn-ghost btn-sm" data-act="expiry" data-i="' + i + '" title="Change expiry"><i class="fas fa-clock"></i><span class="sr-only">Change expiry</span></button>');
+        const forget = e.status === 'missing';
+        b.push('<button type="button" class="btn btn-ghost btn-sm text-red-600 dark:text-red-400" data-act="delete" data-i="' + i + '" title="' + (forget ? 'Forget this share' : 'Delete from bucket') + '"><i class="fas ' + (forget ? 'fa-link-slash' : 'fa-trash') + '"></i><span class="sr-only">' + (forget ? 'Forget' : 'Delete') + '</span></button>');
+        return b.join('');
+    }
+    function row(e, i) {
+        const st = STATUS[e.status];
+        const title = e.clip
+            ? '<a href="' + clipUrl(e.clip.name) + '" class="truncate font-medium hover:underline" title="' + esc(e.clip.title) + '">' + esc(e.clip.title) + '</a>'
+            : '<span class="truncate font-medium font-mono text-sm" title="' + esc(e.prefix || e.key) + '">' + esc(e.prefix || e.key) + '</span>';
+        const files = e.files.map((f) => '<span class="badge font-mono" title="' + esc(f.key) + '">' + esc(f.name) + ' · ' + size(f.size) + '</span>').join(' ');
+        const missing = e.missing.length ? '<p class="text-xs text-red-600 dark:text-red-400"><i class="fas fa-triangle-exclamation"></i> Missing from the bucket: ' + e.missing.map(esc).join(', ') + '</p>' : '';
+        const note = e.status === 'orphan' ? '<p class="hint">No clip in JClipper uses these files, so nothing links to them from here. Safe to delete unless you uploaded them yourself.</p>'
+            : e.status === 'legacy' ? '<p class="hint">Uploaded by JClipper before 2.1 (no share page).' + (e.clip ? ' Belongs to this clip.' : ' The clip was deleted.') + '</p>' : '';
+        const meta = [];
+        if (e.clip && e.prefix) meta.push('<span class="font-mono" title="Bucket folder">' + esc(e.prefix) + '/</span>');
+        if (e.uploaded) meta.push('<span title="' + esc(date(e.uploaded)) + '">Shared ' + esc(rel(e.uploaded)) + '</span>');
+        else if (e.modified) meta.push('<span title="' + esc(date(e.modified)) + '">Uploaded ' + esc(rel(e.modified)) + '</span>');
+        if (e.size) meta.push(size(e.size));
+        const exp = expiryText(e);
+        if (exp) meta.push(exp);
+        const search = [e.prefix, e.key, e.clip && e.clip.title, e.clip && e.clip.name, st.label].filter(Boolean).join(' ').toLowerCase();
+        return '<div class="list-row items-start" data-search-text="' + esc(search) + '" data-i="' + i + '">' +
+            '<a ' + (e.clip ? 'href="' + clipUrl(e.clip.name) + '"' : '') + ' class="flex aspect-video w-24 shrink-0 items-center justify-center overflow-hidden rounded-md bg-gray-200 sm:w-32 dark:bg-gray-900">' + thumb(e) + '</a>' +
+            '<div class="min-w-0 flex-1 space-y-1">' +
+                '<div class="flex min-w-0 flex-wrap items-center gap-2">' + title + '<span class="badge ' + st.badge + '">' + st.label + '</span></div>' +
+                '<p class="hint flex flex-wrap gap-x-2 gap-y-0.5">' + meta.join('<span aria-hidden="true">·</span>') + '</p>' +
+                (files ? '<div class="flex flex-wrap gap-1 pt-0.5">' + files + '</div>' : '') + missing + note +
+            '</div>' +
+            '<div class="flex shrink-0 flex-wrap items-center justify-end gap-1">' + actions(e, i) + '</div>' +
+        '</div>';
+    }
+    function notice(kind, icon, html, btn) {
+        return '<div class="alert alert-' + kind + '"><i class="fas ' + icon + ' mt-0.5"></i><div class="flex-1">' + html + '</div>' + (btn || '') + '</div>';
+    }
+    function render() {
+        $('load-error').classList.add('hidden');
+        if (!data) return;
+        const entries = data.entries;
+        const groups = { live: 0, expiring: 0, expired: 0, attention: 0, legacy: 0 };
+        entries.forEach((e) => { groups[STATUS[e.status].group]++; if (e.status === 'expiring') groups.expiring++; });
+        document.querySelectorAll('[data-stat]').forEach((el) => { el.querySelector('[data-value]').textContent = groups[el.dataset.stat]; });
+        document.querySelectorAll('#status-chips [data-filter]').forEach((c) => {
+            const f = c.dataset.filter;
+            c.querySelector('[data-count]').textContent = f ? groups[f] : entries.length;
+            c.classList.toggle('hidden', f === 'legacy' && !groups.legacy);
+            c.setAttribute('aria-pressed', String(f === filter));
+        });
+        $('bucket-summary').innerHTML = 'Bucket <span class="font-mono">' + esc(data.bucket) + '</span> · ' + data.objects + ' files · ' + size(data.size);
+
+        const n = [];
+        const orphans = entries.filter((e) => e.status === 'orphan').length;
+        if (orphans) n.push(notice('info', 'fa-circle-info', orphans + (orphans === 1 ? ' item in the bucket isn\'t' : ' items in the bucket aren\'t') + ' used by any clip in JClipper.', '<button type="button" class="btn btn-secondary btn-sm" data-bulk="orphans">Delete ' + (orphans === 1 ? 'it' : 'all ' + orphans) + '</button>'));
+        const broken = entries.filter((e) => ['incomplete', 'missing'].includes(e.status)).length;
+        if (broken) n.push(notice('error', 'fa-link-slash', broken + (broken === 1 ? ' shared link is' : ' shared links are') + ' broken because files were removed from the bucket outside JClipper.', '<button type="button" class="btn btn-secondary btn-sm" data-bulk="repair">Repair ' + (broken === 1 ? 'it' : 'all') + '</button>'));
+        if (data.pending_deletes.length) n.push(notice('info', 'fa-hourglass', data.pending_deletes.length + ' file' + (data.pending_deletes.length === 1 ? '' : 's') + ' couldn\'t be deleted earlier and will be retried automatically.', '<button type="button" class="btn btn-secondary btn-sm" data-bulk="sweep">Retry now</button>'));
+        if (data.assets && data.assets.missing.length) n.push(notice('error', 'fa-palette', 'Share pages are missing their layout files (' + data.assets.missing.map(esc).join(', ') + '), so they show just the video.', '<button type="button" class="btn btn-secondary btn-sm" data-bulk="assets">Resync</button>'));
+        $('notices').innerHTML = n.join('');
+
+        list.innerHTML = entries.map(row).join('');
+        applyFilter();
+
+        const ac = $('assets-card');
+        ac.classList.toggle('hidden', !data.assets);
+        if (data.assets) {
+            ac.querySelector('[data-files]').innerHTML = data.assets.files.map((f) => '<span class="badge font-mono">' + esc(f.name) + ' · ' + size(f.size) + '</span>').join(' ') +
+                data.assets.missing.map((m) => '<span class="badge badge-red font-mono">' + esc(m) + ' · missing</span>').join(' ');
+        }
+        $('footnote').textContent = 'Expired links are removed automatically every ' + Math.round(boot.sweepInterval / 60) + ' minutes' +
+            (data.last_sweep ? ' (last run ' + rel(data.last_sweep) + ').' : '.') + ' "Expiring soon" means within ' + Math.round(boot.expiringSoon / 86400) + ' days.';
+    }
+    function applyFilter() {
+        const terms = JC.norm($('share-search').value).split(' ').filter(Boolean);
+        let shown = 0;
+        list.querySelectorAll('[data-i]').forEach((el) => {
+            if (!el.classList.contains('list-row')) return;
+            const e = data.entries[Number(el.dataset.i)];
+            const ok = inGroup(e, filter) && terms.every((t) => el.dataset.searchText.includes(t));
+            el.classList.toggle('hidden', !ok);
+            if (ok) shown++;
+        });
+        const empty = $('share-empty');
+        empty.classList.toggle('hidden', shown > 0);
+        empty.innerHTML = '<div class="empty"><i class="fas ' + (data.entries.length ? 'fa-magnifying-glass' : 'fa-cloud') + ' text-3xl opacity-40"></i><p class="font-medium text-gray-700 dark:text-gray-300">' +
+            (data.entries.length ? 'Nothing matches' : 'The bucket is empty') + '</p><p class="max-w-md text-sm">' +
+            (data.entries.length ? 'Try another filter or search.' : 'Shared clips show up here. Use Share link on a clip to create one.') + '</p></div>';
+    }
+
+    // ----- data -------------------------------------------------------------------
+    async function reload() {
+        const btn = $('refresh');
+        btn.querySelector('i').classList.add('fa-spin');
+        try {
+            data = await JC.api('/api/shares');
+            render();
+        } catch (e) {
+            const box = $('load-error');
+            box.querySelector('[data-message]').textContent = e.message;
+            box.classList.remove('hidden');
+        } finally {
+            btn.querySelector('i').classList.remove('fa-spin');
+        }
+    }
+    async function busy(btn, fn) {
+        if (!btn) return fn();
+        const html = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+        try { return await fn(); } finally { btn.disabled = false; btn.innerHTML = html; }
+    }
+
+    // ----- actions ----------------------------------------------------------------
+    const deleteEntry = (e) => JC.api('/api/shares', { method: 'DELETE', json: e.prefix ? { prefix: e.prefix } : { key: e.key } });
+    const repairEntry = (e) => JC.api('/api/clips/' + encodeURIComponent(e.clip.name) + '/share', { method: 'POST', json: {} });
+
+    function deleteMessage(e) {
+        const what = e.files.length + ' file' + (e.files.length === 1 ? '' : 's') + ' (' + size(e.size) + ')';
+        if (e.status === 'missing') return 'Its files are already gone from the bucket. JClipper will stop showing "' + e.clip.title + '" as shared.';
+        if (e.clip && e.prefix && !['legacy', 'orphan'].includes(e.status)) return 'The link for "' + e.clip.title + '" stops working and its ' + what + ' are deleted from the bucket. The clip stays in JClipper.';
+        if (e.status === 'legacy') return 'These ' + what + ' were uploaded by an older JClipper. Any old links to them stop working.';
+        return 'These ' + what + ' aren\'t used by any clip in JClipper. They\'ll be permanently deleted from the bucket.';
+    }
+
+    async function onAction(act, e, btn) {
+        if (act === 'copy') {
+            if (await JC.copyText(e.url)) JC.toast('Link copied to clipboard', 'success');
+            else window.prompt('Copy this link:', e.url);
+        } else if (act === 'repair') {
+            await busy(btn, async () => {
+                try { await repairEntry(e); JC.toast('Re-uploaded "' + e.clip.title + '"', 'success'); }
+                catch (err) { JC.toast(err.message, 'error'); }
+            });
+            await reload();
+        } else if (act === 'expiry') {
+            const days = await askExpiry(e);
+            if (days === null) return;
+            try {
+                const res = await JC.api('/api/clips/' + encodeURIComponent(e.clip.name) + '/share', { method: 'POST', json: { expires_days: days } });
+                JC.toast(res.expires ? 'Link now expires ' + rel(res.expires) : 'Link never expires', 'success');
+            } catch (err) { JC.toast(err.message, 'error'); }
+            await reload();
+        } else if (act === 'delete') {
+            const forget = e.status === 'missing';
+            const ok = await JC.confirm(deleteMessage(e), { title: forget ? 'Forget this share?' : 'Delete from the bucket?', confirmLabel: forget ? 'Forget' : 'Delete', danger: true });
+            if (!ok) return;
+            await busy(btn, async () => {
+                try {
+                    const res = await deleteEntry(e);
+                    JC.toast(res.warning || (forget ? 'Share forgotten' : 'Deleted from the bucket'), res.warning ? 'info' : 'success');
+                } catch (err) { JC.toast(err.message, 'error'); }
+            });
+            await reload();
+        }
+    }
+
+    function askExpiry(e) {
+        const dlg = $('expiry-dialog');
+        dlg.querySelector('[data-title]').textContent = e.clip.title;
+        dlg.querySelector('[data-current]').textContent = e.expires
+            ? (e.status === 'expired' ? 'Expired ' : 'Currently expires ') + date(e.expires) + '.' : 'Currently never expires.';
+        const select = dlg.querySelector('[data-select]');
+        if (e.expires && e.status !== 'expired') {
+            const days = (e.expires - Date.now() / 1000) / 86400;
+            const opts = [...select.options].map((o) => Number(o.value)).filter((v) => v > 0);
+            select.value = String(opts.reduce((a, b) => Math.abs(b - days) < Math.abs(a - days) ? b : a, opts[0]));
+        } else {
+            select.value = e.expires ? '7' : '0';
+        }
+        return new Promise((resolve) => {
+            const onClose = () => {
+                dlg.removeEventListener('close', onClose);
+                resolve(dlg.returnValue === 'ok' ? Number(select.value) : null);
+            };
+            dlg.addEventListener('close', onClose);
+            dlg.returnValue = '';
+            dlg.showModal();
+            select.focus();
+        });
+    }
+
+    async function onBulk(kind, btn) {
+        const entries = data.entries;
+        if (kind === 'orphans') {
+            const targets = entries.filter((e) => e.status === 'orphan');
+            const total = targets.reduce((s, e) => s + e.size, 0);
+            const ok = await JC.confirm(targets.length + ' item' + (targets.length === 1 ? '' : 's') + ' (' + size(total) + ') that no clip in JClipper uses will be permanently deleted from the bucket.', { title: 'Delete unused files?', confirmLabel: 'Delete', danger: true });
+            if (!ok) return;
+            await busy(btn, async () => {
+                let failed = 0;
+                for (const e of targets) { try { await deleteEntry(e); } catch (err) { failed++; } }
+                JC.toast(failed ? failed + ' could not be deleted' : 'Deleted ' + targets.length + ' item' + (targets.length === 1 ? '' : 's'), failed ? 'error' : 'success');
+            });
+        } else if (kind === 'repair') {
+            const targets = entries.filter((e) => ['incomplete', 'missing'].includes(e.status) && e.clip);
+            await busy(btn, async () => {
+                let failed = 0;
+                for (const e of targets) { try { await repairEntry(e); } catch (err) { failed++; } }
+                JC.toast(failed ? failed + ' could not be repaired' : 'Repaired ' + targets.length + ' link' + (targets.length === 1 ? '' : 's'), failed ? 'error' : 'success');
+            });
+        } else if (kind === 'sweep') {
+            await sweep(btn);
+            return;
+        } else if (kind === 'assets') {
+            await syncAssets(btn);
+            return;
+        }
+        await reload();
+    }
+    async function sweep(btn) {
+        await busy(btn, async () => {
+            try {
+                const res = await JC.api('/api/shares/sweep', { method: 'POST' });
+                JC.toast((res.removed ? 'Removed ' + res.removed + ' expired link' + (res.removed === 1 ? '' : 's') : 'No expired links') +
+                    (res.pending ? '. ' + res.pending + ' deletion' + (res.pending === 1 ? '' : 's') + ' still waiting for S3.' : ''), res.pending ? 'info' : 'success');
+            } catch (err) { JC.toast(err.message, 'error'); }
+        });
+        await reload();
+    }
+    async function syncAssets(btn) {
+        await busy(btn, async () => {
+            try { await JC.api('/api/shares/assets', { method: 'POST' }); JC.toast('Share page layout is up to date', 'success'); }
+            catch (err) { JC.toast(err.message, 'error'); }
+        });
+        await reload();
+    }
+
+    // ----- wiring -----------------------------------------------------------------
+    list.addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-act]');
+        if (!btn) return;
+        ev.preventDefault();
+        onAction(btn.dataset.act, data.entries[Number(btn.dataset.i)], btn);
+    });
+    $('notices').addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-bulk]');
+        if (btn) onBulk(btn.dataset.bulk, btn);
+    });
+    const setFilter = (f) => { filter = f; render(); };
+    $('status-chips').addEventListener('click', (ev) => {
+        const chip = ev.target.closest('[data-filter]');
+        if (chip) setFilter(chip.dataset.filter);
+    });
+    document.querySelectorAll('[data-stat]').forEach((el) => el.addEventListener('click', () => setFilter(filter === el.dataset.stat ? '' : el.dataset.stat)));
+    $('share-search').addEventListener('input', JC.debounce(applyFilter, 80));
+    $('refresh').addEventListener('click', reload);
+    $('sweep-now').addEventListener('click', () => sweep($('sweep-now')));
+    $('assets-sync').addEventListener('click', () => syncAssets($('assets-sync')));
+    $('load-error').querySelector('[data-retry]').addEventListener('click', reload);
+
+    if (boot.error) {
+        const box = $('load-error');
+        box.querySelector('[data-message]').textContent = boot.error;
+        box.classList.remove('hidden');
+        $('share-empty').classList.add('hidden');
+    } else {
+        render();
+    }
+})();
+</script>
+{% endblock %}
