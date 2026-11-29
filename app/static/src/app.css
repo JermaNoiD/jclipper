@@ -95,7 +95,7 @@
   .cue.is-end, .cue-gap.is-end { @apply border-red-500 bg-red-50 dark:bg-red-950/40; }
   .cue.is-start.is-end { @apply border-green-500; }
   .cue.is-current { @apply ring-2 ring-inset ring-amber-400; }
-  .cue-tag { @apply absolute right-3 top-2 text-[10px] font-bold uppercase tracking-wide; }
+  .cue-tag { @apply shrink-0 self-start whitespace-nowrap text-[10px] font-bold uppercase leading-5 tracking-wide; }
 
   /* Trim timeline */
   .timeline { @apply relative h-12 rounded-lg bg-gray-200 dark:bg-gray-900 cursor-pointer select-none overflow-hidden touch-none; }

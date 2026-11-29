@@ -50,10 +50,8 @@
         </div>
     </div>
 
-    <div class="card mt-4 overflow-hidden">
-        <div id="share-list" class="list"></div>
-        <div id="share-empty" class="hidden"></div>
-    </div>
+    <div id="share-list" class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"></div>
+    <div id="share-empty" class="card mt-4 hidden"></div>
 
     <section id="assets-card" class="card mt-4 hidden">
         <div class="card-body flex flex-wrap items-start justify-between gap-3">
@@ -154,35 +152,36 @@
         if (e.clip && ['incomplete', 'missing'].includes(e.status)) b.push('<button type="button" class="btn btn-secondary btn-sm" data-act="repair" data-i="' + i + '" title="Upload the missing files again"><i class="fas fa-wrench"></i> Repair</button>');
         if (e.clip && ['active', 'expiring', 'expired', 'incomplete'].includes(e.status)) b.push('<button type="button" class="btn btn-ghost btn-sm" data-act="expiry" data-i="' + i + '" title="Change expiry"><i class="fas fa-clock"></i><span class="sr-only">Change expiry</span></button>');
         const forget = e.status === 'missing';
-        b.push('<button type="button" class="btn btn-ghost btn-sm text-red-600 dark:text-red-400" data-act="delete" data-i="' + i + '" title="' + (forget ? 'Forget this share' : 'Delete from bucket') + '"><i class="fas ' + (forget ? 'fa-link-slash' : 'fa-trash') + '"></i><span class="sr-only">' + (forget ? 'Forget' : 'Delete') + '</span></button>');
+        b.push('<button type="button" class="btn btn-ghost btn-sm ml-auto text-red-600 dark:text-red-400" data-act="delete" data-i="' + i + '" title="' + (forget ? 'Forget this share' : 'Delete from bucket') + '"><i class="fas ' + (forget ? 'fa-link-slash' : 'fa-trash') + '"></i><span class="sr-only">' + (forget ? 'Forget' : 'Delete') + '</span></button>');
         return b.join('');
     }
     function row(e, i) {
         const st = STATUS[e.status];
+        const link = e.clip ? 'href="' + clipUrl(e.clip.name) + '"' : '';
         const title = e.clip
-            ? '<a href="' + clipUrl(e.clip.name) + '" class="truncate font-medium hover:underline" title="' + esc(e.clip.title) + '">' + esc(e.clip.title) + '</a>'
-            : '<span class="truncate font-medium font-mono text-sm" title="' + esc(e.prefix || e.key) + '">' + esc(e.prefix || e.key) + '</span>';
+            ? '<a ' + link + ' class="line-clamp-2 font-medium hover:underline" title="' + esc(e.clip.title) + '">' + esc(e.clip.title) + '</a>'
+            : '<span class="break-all font-mono text-sm font-medium" title="' + esc(e.prefix || e.key) + '">' + esc(e.prefix || e.key) + '</span>';
         const files = e.files.map((f) => '<span class="badge font-mono" title="' + esc(f.key) + '">' + esc(f.name) + ' · ' + size(f.size) + '</span>').join(' ');
         const missing = e.missing.length ? '<p class="text-xs text-red-600 dark:text-red-400"><i class="fas fa-triangle-exclamation"></i> Missing from the bucket: ' + e.missing.map(esc).join(', ') + '</p>' : '';
-        const note = e.status === 'orphan' ? '<p class="hint">No clip in JClipper uses these files, so nothing links to them from here. Safe to delete unless you uploaded them yourself.</p>'
+        const note = e.status === 'orphan' ? '<p class="hint">No clip in JClipper uses these files. Safe to delete unless you uploaded them yourself.</p>'
             : e.status === 'legacy' ? '<p class="hint">Uploaded by JClipper before 2.1 (no share page).' + (e.clip ? ' Belongs to this clip.' : ' The clip was deleted.') + '</p>' : '';
         const meta = [];
-        if (e.clip && e.prefix) meta.push('<span class="font-mono" title="Bucket folder">' + esc(e.prefix) + '/</span>');
         if (e.uploaded) meta.push('<span title="' + esc(date(e.uploaded)) + '">Shared ' + esc(rel(e.uploaded)) + '</span>');
         else if (e.modified) meta.push('<span title="' + esc(date(e.modified)) + '">Uploaded ' + esc(rel(e.modified)) + '</span>');
-        if (e.size) meta.push(size(e.size));
         const exp = expiryText(e);
         if (exp) meta.push(exp);
         const search = [e.prefix, e.key, e.clip && e.clip.title, e.clip && e.clip.name, st.label].filter(Boolean).join(' ').toLowerCase();
-        return '<div class="list-row items-start" data-search-text="' + esc(search) + '" data-i="' + i + '">' +
-            '<a ' + (e.clip ? 'href="' + clipUrl(e.clip.name) + '"' : '') + ' class="flex aspect-video w-24 shrink-0 items-center justify-center overflow-hidden rounded-md bg-gray-200 sm:w-32 dark:bg-gray-900">' + thumb(e) + '</a>' +
-            '<div class="min-w-0 flex-1 space-y-1">' +
-                '<div class="flex min-w-0 flex-wrap items-center gap-2">' + title + '<span class="badge ' + st.badge + '">' + st.label + '</span></div>' +
-                '<p class="hint flex flex-wrap gap-x-2 gap-y-0.5">' + meta.join('<span aria-hidden="true">·</span>') + '</p>' +
-                (files ? '<div class="flex flex-wrap gap-1 pt-0.5">' + files + '</div>' : '') + missing + note +
+        return '<article class="card group flex flex-col overflow-hidden" data-entry data-search-text="' + esc(search) + '" data-i="' + i + '">' +
+            '<a ' + link + ' class="relative flex aspect-video items-center justify-center bg-gray-200 dark:bg-gray-900">' + thumb(e) +
+                '<span class="absolute left-2 top-2"><span class="badge ' + st.badge + ' shadow-sm">' + st.label + '</span></span>' +
+                (e.size ? '<span class="absolute bottom-2 right-2 rounded bg-black/70 px-1.5 py-0.5 font-mono text-[11px] text-white">' + size(e.size) + '</span>' : '') +
+            '</a>' +
+            '<div class="flex flex-1 flex-col gap-1 p-3">' + title +
+                (meta.length ? '<p class="hint">' + meta.join(' · ') + '</p>' : '') +
+                (files ? '<div class="flex flex-wrap gap-1 pt-1">' + files + '</div>' : '') + missing + note +
+                '<div class="mt-auto flex flex-wrap items-center gap-1 pt-2">' + actions(e, i) + '</div>' +
             '</div>' +
-            '<div class="flex shrink-0 flex-wrap items-center justify-end gap-1">' + actions(e, i) + '</div>' +
-        '</div>';
+        '</article>';
     }
     function notice(kind, icon, html, btn) {
         return '<div class="alert alert-' + kind + '"><i class="fas ' + icon + ' mt-0.5"></i><div class="flex-1">' + html + '</div>' + (btn || '') + '</div>';
@@ -226,8 +225,7 @@
     function applyFilter() {
         const terms = JC.norm($('share-search').value).split(' ').filter(Boolean);
         let shown = 0;
-        list.querySelectorAll('[data-i]').forEach((el) => {
-            if (!el.classList.contains('list-row')) return;
+        list.querySelectorAll('[data-entry]').forEach((el) => {
             const e = data.entries[Number(el.dataset.i)];
             const ok = inGroup(e, filter) && terms.every((t) => el.dataset.searchText.includes(t));
             el.classList.toggle('hidden', !ok);
