@@ -1,0 +1,184 @@
+{% extends 'base.html' %}
+{% from '_macros.html' import breadcrumbs %}
+{% block title %}Create clip · {{ media.title }}{% endblock %}
+{% block content %}
+<main class="page">
+    {{ breadcrumbs(crumbs, 'Create clip') }}
+    <div class="mb-4">
+        <h1 class="page-title">{{ media.title }}</h1>
+        <p class="page-subtitle">Fine-tune the range, choose an output format, then create the clip.</p>
+    </div>
+
+    <!-- Preview & trim -->
+    <section class="card overflow-hidden">
+        <div class="relative aspect-video bg-black">
+            <video id="video" class="h-full w-full" controls playsinline preload="auto"></video>
+            <div id="preview-overlay" class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 px-6 text-center text-sm text-gray-100">
+                <i id="preview-icon" class="fas fa-spinner fa-spin text-2xl"></i>
+                <p id="preview-text">Preparing preview…</p>
+                <div class="progress w-full max-w-xs bg-gray-700"><div id="preview-bar" class="progress-bar" style="width:0%"></div></div>
+                <button type="button" id="preview-retry" class="btn btn-secondary btn-sm hidden"><i class="fas fa-rotate"></i> Retry</button>
+            </div>
+        </div>
+
+        <div class="card-body space-y-4">
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto_1fr] sm:items-end">
+                <div>
+                    <label class="label" for="in-start">Start</label>
+                    <div class="flex gap-1">
+                        <button type="button" class="btn btn-secondary btn-icon" data-nudge="start" data-by="-0.1" title="−0.1s" aria-label="Start earlier"><i class="fas fa-minus"></i></button>
+                        <input id="in-start" class="input input-mono text-center" inputmode="decimal" autocomplete="off">
+                        <button type="button" class="btn btn-secondary btn-icon" data-nudge="start" data-by="0.1" title="+0.1s" aria-label="Start later"><i class="fas fa-plus"></i></button>
+                        <button type="button" class="btn btn-secondary btn-icon" data-mark="start" title="Set start to playhead (I)" aria-label="Set start to playhead"><i class="fas fa-arrow-right-to-bracket"></i></button>
+                    </div>
+                </div>
+                <div class="text-center">
+                    <span class="label">Duration</span>
+                    <span id="out-duration" class="badge badge-blue px-3 py-2 font-mono text-sm">0.0s</span>
+                </div>
+                <div>
+                    <label class="label sm:text-right" for="in-end">End</label>
+                    <div class="flex gap-1">
+                        <button type="button" class="btn btn-secondary btn-icon" data-mark="end" title="Set end to playhead (O)" aria-label="Set end to playhead"><i class="fas fa-arrow-right-from-bracket"></i></button>
+                        <button type="button" class="btn btn-secondary btn-icon" data-nudge="end" data-by="-0.1" title="−0.1s" aria-label="End earlier"><i class="fas fa-minus"></i></button>
+                        <input id="in-end" class="input input-mono text-center" inputmode="decimal" autocomplete="off">
+                        <button type="button" class="btn btn-secondary btn-icon" data-nudge="end" data-by="0.1" title="+0.1s" aria-label="End later"><i class="fas fa-plus"></i></button>
+                    </div>
+                </div>
+            </div>
+
+            <div>
+                <div id="timeline" class="timeline" aria-label="Trim timeline">
+                    <div id="tl-cues"></div>
+                    <div id="tl-sel" class="timeline-sel"></div>
+                    <div id="tl-start" class="timeline-handle" role="slider" tabindex="0" aria-label="Clip start"></div>
+                    <div id="tl-end" class="timeline-handle" role="slider" tabindex="0" aria-label="Clip end"></div>
+                    <div id="tl-playhead" class="timeline-playhead" style="left:0"></div>
+                </div>
+                <div class="mt-1 flex justify-between font-mono text-[11px] text-gray-400 tabular-nums">
+                    <span id="tl-lo"></span><span id="tl-hi"></span>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-3">
+                <button type="button" id="btn-play" class="btn btn-primary"><i class="fas fa-play"></i> <span>Play selection</span></button>
+                <label class="flex items-center gap-2 text-sm"><input type="checkbox" id="chk-loop" checked> Loop</label>
+                <label class="ml-auto flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+                    Context
+                    <select id="sel-pad" class="input w-auto py-1.5 text-sm">
+                        {% for v, l in [(5, '±5s'), (15, '±15s'), (30, '±30s'), (60, '±1 min'), (120, '±2 min'), (300, '±5 min'), (600, '±10 min')] %}
+                        <option value="{{ v }}" {% if v == pad %}selected{% endif %}>{{ l }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+            </div>
+            <p class="hint hidden sm:block"><span class="kbd">Space</span> play/pause · <span class="kbd">I</span> / <span class="kbd">O</span> set start / end at playhead · <span class="kbd">←</span> <span class="kbd">→</span> step 0.1s (Shift: 1s). Need more room? Increase the context.</p>
+        </div>
+    </section>
+
+    <!-- Output settings -->
+    <section class="card mt-4">
+        <div class="card-body space-y-5">
+            <h2 class="card-title">Output</h2>
+
+            <div class="grid gap-5 sm:grid-cols-2">
+                <div>
+                    <span class="label">Format</span>
+                    <div class="seg" id="seg-format" role="group" aria-label="Format">
+                        {% for f in formats %}<button type="button" class="seg-btn uppercase" data-format="{{ f }}" aria-pressed="false">{{ f }}</button>{% endfor %}
+                    </div>
+                    <p id="format-hint" class="hint mt-1"></p>
+                </div>
+
+                <div id="grp-size">
+                    <label class="label" for="sel-size">Size</label>
+                    <select id="sel-size" class="input"></select>
+                </div>
+
+                {% if info.audio | length > 1 %}
+                <div id="grp-audio">
+                    <label class="label" for="sel-audio">Audio track</label>
+                    <select id="sel-audio" class="input">
+                        {% for a in info.audio %}<option value="{{ a.index }}" {% if a.index == default_audio %}selected{% endif %}>{{ a.label }}</option>{% endfor %}
+                    </select>
+                </div>
+                {% endif %}
+
+                <div id="grp-options" class="space-y-2">
+                    <span class="label">Options</span>
+                    <label id="opt-silent" class="flex items-center gap-2 text-sm"><input type="checkbox" id="chk-silent"> Silent (no audio track)</label>
+                    {% if media.has_srt %}
+                    <label id="opt-subs" class="flex items-center gap-2 text-sm"><input type="checkbox" id="chk-subs"> Burn in subtitles</label>
+                    {% endif %}
+                </div>
+            </div>
+
+            <details id="grp-advanced" class="rounded-lg border border-gray-200 dark:border-gray-700">
+                <summary class="cursor-pointer select-none px-4 py-2.5 text-sm font-medium"><i class="fas fa-sliders mr-2 text-gray-400"></i>Advanced</summary>
+                <div class="grid gap-5 px-4 pb-4 pt-1 sm:grid-cols-2">
+                    <div>
+                        <label class="label" for="rng-crf">Quality (CRF <span id="crf-val" class="font-mono">23</span>)</label>
+                        <input type="range" id="rng-crf" min="14" max="35" step="1" value="23" class="w-full">
+                        <div class="hint flex justify-between"><span>Higher quality</span><span>Smaller file</span></div>
+                    </div>
+                    <div>
+                        <label class="label" for="sel-preset">Encoding speed</label>
+                        <select id="sel-preset" class="input">
+                            {% for p in presets %}<option value="{{ p }}" {% if p == 'veryfast' %}selected{% endif %}>{{ p }}{% if p == 'veryfast' %} (default){% elif p == 'ultrafast' %} (fastest, larger){% elif p == 'veryslow' %} (slowest, smallest){% endif %}</option>{% endfor %}
+                        </select>
+                    </div>
+                </div>
+            </details>
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- Footer: idle / encoding / error states -->
+        <div class="card-body">
+            <div id="state-idle" class="flex flex-col-reverse gap-3 sm:flex-row sm:items-center">
+                <a href="{{ back_url }}" class="btn btn-secondary"><i class="fas fa-arrow-left"></i> Back to subtitles</a>
+                <p id="summary" class="hint flex-1 sm:text-right"></p>
+                <button type="button" id="btn-create" class="btn btn-success btn-lg"><i class="fas fa-scissors"></i> Create clip</button>
+            </div>
+
+            <div id="state-busy" class="hidden space-y-3">
+                <div class="flex items-center justify-between text-sm">
+                    <span class="font-medium" id="busy-text">Encoding…</span>
+                    <span class="hint tabular-nums" id="busy-meta"></span>
+                </div>
+                <div class="progress" id="busy-progress"><div id="busy-bar" class="progress-bar" style="width:0%"></div></div>
+                <div class="flex items-center justify-between gap-3">
+                    <p class="hint">You can leave this page. The clip will appear in <a class="underline" href="{{ url_for('views.clips') }}">Clips</a> when it's done.</p>
+                    <button type="button" id="btn-cancel" class="btn btn-secondary"><i class="fas fa-xmark"></i> Cancel</button>
+                </div>
+            </div>
+
+            <div id="state-error" class="hidden space-y-3">
+                <div class="alert alert-error"><i class="fas fa-circle-exclamation mt-0.5"></i><div><p class="font-medium">The clip could not be created.</p><p id="error-text" class="mt-1 break-words"></p></div></div>
+                <details id="error-log-wrap" class="hidden rounded-lg border border-gray-200 dark:border-gray-700">
+                    <summary class="cursor-pointer px-4 py-2 text-sm font-medium">FFmpeg output</summary>
+                    <pre id="error-log" class="max-h-72 overflow-auto whitespace-pre-wrap break-all px-4 pb-3 text-[11px] text-gray-600 dark:text-gray-300"></pre>
+                </details>
+                <div class="flex justify-end"><button type="button" id="btn-retry" class="btn btn-primary"><i class="fas fa-rotate"></i> Back to settings</button></div>
+            </div>
+        </div>
+    </section>
+</main>
+{% endblock %}
+{% block scripts %}
+<script id="editor-cues" type="application/json">{{ cues | tojson }}</script>
+<script>
+    window.JC_EDITOR = {
+        mediaId: {{ media.id | tojson }},
+        previewUrl: {{ url_for('api.media_preview', media_id=media.id) | tojson }},
+        start: {{ start | tojson }},
+        end: {{ end | tojson }},
+        pad: {{ pad | tojson }},
+        maxClip: {{ max_clip | tojson }},
+        hasSrt: {{ media.has_srt | tojson }},
+        defaultAudio: {{ default_audio | tojson }},
+        info: { width: {{ info.width }}, height: {{ info.height }}, duration: {{ info.duration | tojson }}, fps: {{ info.fps | round(3) | tojson }}, audioCount: {{ info.audio | length }} },
+    };
+</script>
+<script src="{{ asset('js/editor.js') }}"></script>
+{% endblock %}

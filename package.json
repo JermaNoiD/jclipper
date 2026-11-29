@@ -1,0 +1,15 @@
+{
+  "name": "jclipper-assets",
+  "private": true,
+  "description": "Front-end asset build for JClipper (Tailwind CSS + self-hosted Font Awesome).",
+  "scripts": {
+    "build:css": "tailwindcss -c tailwind.config.js -i app/static/src/app.css -o app/static/dist/app.css --minify",
+    "build:fa": "node -e \"const fs=require('fs');const src='node_modules/@fortawesome/fontawesome-free';fs.mkdirSync('app/static/dist/fa/css',{recursive:true});fs.cpSync(src+'/css/all.min.css','app/static/dist/fa/css/all.min.css');fs.cpSync(src+'/webfonts','app/static/dist/fa/webfonts',{recursive:true});\"",
+    "build": "npm run build:css && npm run build:fa",
+    "watch": "tailwindcss -c tailwind.config.js -i app/static/src/app.css -o app/static/dist/app.css --watch"
+  },
+  "devDependencies": {
+    "@fortawesome/fontawesome-free": "6.5.1",
+    "tailwindcss": "3.4.17"
+  }
+}

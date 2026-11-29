@@ -1,0 +1,32 @@
+{% extends 'base.html' %}
+{% from '_macros.html' import breadcrumbs, search_box, empty_state %}
+{% block title %}TV Shows{% endblock %}
+{% block content %}
+<main class="page">
+    {{ breadcrumbs([], 'TV Shows') }}
+    <div class="mb-4 flex flex-wrap items-end justify-between gap-2">
+        <h1 class="page-title">TV Shows</h1>
+        <span id="show-count" class="page-subtitle"></span>
+    </div>
+    {{ search_box('Search shows…', '#show-list', counter='#show-count', empty='#show-empty') }}
+    <div class="card mt-4 overflow-hidden">
+        {% if shows %}
+        <ul class="list" id="show-list">
+            {% for show in shows %}
+            <li data-name="{{ show.name | lower }}">
+                <a href="{{ url_for('views.tv_show', show_id=show.id) }}" class="list-row">
+                    <i class="fas fa-tv text-gray-400"></i>
+                    <span class="flex-1 truncate font-medium">{{ show.name }}</span>
+                    <span class="hint">{{ show.seasons | length }} season{{ 's' if show.seasons | length != 1 }} · {{ show.episode_count }} ep</span>
+                    <i class="fas fa-chevron-right text-xs text-gray-400"></i>
+                </a>
+            </li>
+            {% endfor %}
+        </ul>
+        <div id="show-empty" class="hidden">{{ empty_state('fa-magnifying-glass', 'No shows match your search') }}</div>
+        {% else %}
+        {{ empty_state('fa-tv', 'No TV shows found', 'Map TV_SHOWS_DIR (Show/Season/episode layout), then rescan from the home page.') }}
+        {% endif %}
+    </div>
+</main>
+{% endblock %}

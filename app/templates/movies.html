@@ -1,0 +1,65 @@
+{% extends 'base.html' %}
+{% from '_macros.html' import breadcrumbs, search_box, empty_state %}
+{% block title %}Movies{% endblock %}
+{% block content %}
+<main class="page">
+    {{ breadcrumbs([], 'Movies') }}
+    <div class="mb-4 flex flex-wrap items-end justify-between gap-2">
+        <h1 class="page-title">Movies</h1>
+        <span id="movie-count" class="page-subtitle"></span>
+    </div>
+    <div class="space-y-3">
+        {{ search_box('Search movies…', '#movie-list', counter='#movie-count', empty='#movie-empty') }}
+        {% if groups | length > 1 %}
+        <div class="flex flex-wrap gap-2" id="group-chips">
+            <button type="button" class="chip" aria-pressed="true" data-group="">All</button>
+            {% for g in groups %}<button type="button" class="chip" aria-pressed="false" data-group="{{ g }}">{{ g }}</button>{% endfor %}
+        </div>
+        {% endif %}
+    </div>
+    <div class="card mt-4 overflow-hidden">
+        {% if movies %}
+        <ul class="list" id="movie-list">
+            {% for m in movies %}
+            <li data-name="{{ (m.title ~ ' ' ~ m.group) | lower }}" data-group="{{ m.group }}">
+                {% if m.has_srt %}
+                <a href="{{ url_for('views.subtitles', media_id=m.id) }}" class="list-row">
+                    <i class="fas fa-film text-gray-400"></i>
+                    <span class="flex-1 truncate">{{ m.title }}</span>
+                    {% if m.group %}<span class="badge">{{ m.group }}</span>{% endif %}
+                    <i class="fas fa-chevron-right text-xs text-gray-400"></i>
+                </a>
+                {% else %}
+                <div class="list-row list-row-disabled" title="No matching .srt file next to this video">
+                    <i class="fas fa-film text-gray-400"></i>
+                    <span class="flex-1 truncate">{{ m.title }}</span>
+                    {% if m.group %}<span class="badge">{{ m.group }}</span>{% endif %}
+                    <span class="badge badge-red">No subtitles</span>
+                </div>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        <div id="movie-empty" class="hidden">{{ empty_state('fa-magnifying-glass', 'No movies match your search') }}</div>
+        {% else %}
+        {{ empty_state('fa-film', 'No movies found', 'Check that MOVIES_DIR is mapped to your movie library, then rescan from the home page.') }}
+        {% endif %}
+    </div>
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+    (function () {
+        const chips = document.getElementById('group-chips');
+        const list = document.getElementById('movie-list');
+        if (!chips || !list) return;
+        chips.addEventListener('click', (e) => {
+            const chip = e.target.closest('[data-group]');
+            if (!chip) return;
+            chips.querySelectorAll('[data-group]').forEach((c) => c.setAttribute('aria-pressed', String(c === chip)));
+            list.dataset.group = chip.dataset.group;
+            list.dispatchEvent(new Event('jc:filter'));
+        });
+    })();
+</script>
+{% endblock %}

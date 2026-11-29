@@ -1,0 +1,42 @@
+{# Reusable template components. #}
+
+{% macro breadcrumbs(items, current=None) -%}
+<nav class="mb-3 flex flex-wrap items-center gap-1 text-sm text-gray-500 dark:text-gray-400" aria-label="Breadcrumb">
+    <a href="{{ url_for('views.home') }}" class="hover:text-gray-900 dark:hover:text-white" aria-label="Home"><i class="fas fa-house"></i></a>
+    {% for label, href in items %}
+    <i class="fas fa-chevron-right text-[10px] opacity-60"></i>
+    {% if href %}<a href="{{ href }}" class="hover:text-gray-900 dark:hover:text-white">{{ label }}</a>{% else %}<span>{{ label }}</span>{% endif %}
+    {% endfor %}
+    {% if current %}
+    <i class="fas fa-chevron-right text-[10px] opacity-60"></i>
+    <span class="text-gray-900 dark:text-gray-200" aria-current="page">{{ current }}</span>
+    {% endif %}
+</nav>
+{%- endmacro %}
+
+{% macro search_box(placeholder, target, counter=None, empty=None, value='') -%}
+<div class="relative">
+    <i class="fas fa-magnifying-glass pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400"></i>
+    <input type="search" class="search" placeholder="{{ placeholder }}" value="{{ value }}" autocomplete="off" spellcheck="false"
+           data-search data-target="{{ target }}" {% if counter %}data-counter="{{ counter }}"{% endif %} {% if empty %}data-empty="{{ empty }}"{% endif %}
+           aria-label="{{ placeholder }}">
+    <span class="kbd pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 sm:inline-block">/</span>
+</div>
+{%- endmacro %}
+
+{% macro empty_state(icon, title, text='') -%}
+<div class="empty">
+    <i class="fas {{ icon }} text-3xl opacity-40"></i>
+    <p class="font-medium text-gray-700 dark:text-gray-300">{{ title }}</p>
+    {% if text %}<p class="max-w-md text-sm">{{ text }}</p>{% endif %}
+</div>
+{%- endmacro %}
+
+{% macro clip_data(clip) -%}
+{{ {'name': clip.name, 'title': clip.title, 'mime': clip.mime, 'fileUrl': url_for('views.clip_file', name=clip.name), 's3': s3_enabled} | tojson | forceescape }}
+{%- endmacro %}
+
+{% macro format_badge(fmt) -%}
+{% set color = {'mp4': 'badge-blue', 'gif': 'badge-amber', 'mp3': 'badge-green', 'wav': 'badge-green'}.get(fmt, '') %}
+<span class="badge {{ color }} uppercase">{{ fmt }}</span>
+{%- endmacro %}

@@ -1,0 +1,56 @@
+{% extends 'base.html' %}
+{% from '_macros.html' import breadcrumbs, empty_state %}
+{% block title %}{{ media.title }}{% endblock %}
+{% block content %}
+<main class="page">
+    {{ breadcrumbs(crumbs, media.title) }}
+    <div class="mb-4">
+        <h1 class="page-title">{{ media.title }}</h1>
+        <p class="page-subtitle">Click a line to start the clip, click another line to set the end. Shift-click extends the selection.</p>
+    </div>
+
+    {% if cues %}
+    <div class="card flex flex-col overflow-hidden">
+        <div class="flex items-center gap-2 border-b border-gray-200 p-3 dark:border-gray-700">
+            <div class="relative flex-1">
+                <i class="fas fa-magnifying-glass pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400"></i>
+                <input type="search" id="cue-search" class="search" placeholder="Search quotes…" value="{{ query }}" autocomplete="off" spellcheck="false" data-search aria-label="Search subtitles">
+            </div>
+            <span id="match-count" class="hint w-20 text-center tabular-nums"></span>
+            <button type="button" id="match-prev" class="btn btn-secondary btn-icon" title="Previous match (Shift+Enter)" aria-label="Previous match"><i class="fas fa-chevron-up"></i></button>
+            <button type="button" id="match-next" class="btn btn-secondary btn-icon" title="Next match (Enter)" aria-label="Next match"><i class="fas fa-chevron-down"></i></button>
+        </div>
+        <div id="cue-list" class="relative h-[58vh] overflow-y-auto overscroll-contain py-1" role="listbox" aria-label="Subtitle lines" aria-multiselectable="true"></div>
+        <div class="flex flex-col gap-3 border-t border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-800/80 sm:flex-row sm:items-center">
+            <div id="sel-summary" class="flex-1 text-sm text-gray-600 dark:text-gray-300">Select a line to begin.</div>
+            <div class="flex gap-2">
+                <a href="{{ back_url }}" class="btn btn-secondary"><i class="fas fa-arrow-left"></i> Back</a>
+                <button type="button" id="sel-clear" class="btn btn-secondary" disabled><i class="fas fa-eraser"></i> Clear</button>
+                <button type="button" id="sel-continue" class="btn btn-success" disabled>Continue <i class="fas fa-arrow-right"></i></button>
+            </div>
+        </div>
+    </div>
+    <p class="hint mt-2 hidden sm:block"><span class="kbd">/</span> search · <span class="kbd">Enter</span> next match · <span class="kbd">Esc</span> clear selection</p>
+    {% else %}
+    <div class="card">
+        {{ empty_state('fa-closed-captioning', 'No subtitles available', 'The subtitle file for this video is missing or could not be read.') }}
+        <div class="flex justify-center pb-6"><a href="{{ back_url }}" class="btn btn-secondary"><i class="fas fa-arrow-left"></i> Back</a></div>
+    </div>
+    {% endif %}
+</main>
+{% endblock %}
+{% block scripts %}
+{% if cues %}
+<script id="cue-data" type="application/json">{{ cues | tojson }}</script>
+<script>
+    window.JC_SUBS = {
+        mediaId: {{ media.id | tojson }},
+        editorUrl: {{ url_for('views.editor', media_id=media.id) | tojson }},
+        previewUrl: {{ url_for('api.media_preview', media_id=media.id) | tojson }},
+        selStart: {{ sel_start | tojson }},
+        selEnd: {{ sel_end | tojson }},
+    };
+</script>
+<script src="{{ asset('js/subtitles.js') }}"></script>
+{% endif %}
+{% endblock %}

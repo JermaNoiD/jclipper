@@ -1,0 +1,26 @@
+{% extends 'base.html' %}
+{% from '_macros.html' import breadcrumbs %}
+{% block title %}{{ show.name }}{% endblock %}
+{% block content %}
+<main class="page">
+    {{ breadcrumbs([('TV Shows', url_for('views.tv'))], show.name) }}
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h1 class="page-title">{{ show.name }}</h1>
+        <a href="{{ url_for('views.tv_search', show_id=show.id) }}" class="btn btn-primary"><i class="fas fa-magnifying-glass"></i> Search all subtitles</a>
+    </div>
+    <div class="card overflow-hidden">
+        <ul class="list">
+            {% for season in show.seasons %}
+            <li>
+                <a href="{{ url_for('views.tv_season', show_id=show.id, season_id=season.id) }}" class="list-row">
+                    <i class="fas fa-folder text-gray-400"></i>
+                    <span class="flex-1 font-medium">{{ season.name }}</span>
+                    <span class="hint">{{ season.episodes | length }} episode{{ 's' if season.episodes | length != 1 }}</span>
+                    <i class="fas fa-chevron-right text-xs text-gray-400"></i>
+                </a>
+            </li>
+            {% endfor %}
+        </ul>
+    </div>
+</main>
+{% endblock %}

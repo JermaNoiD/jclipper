@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% from '_macros.html' import breadcrumbs %}
+{% block title %}Error {{ code }}{% endblock %}
+{% block content %}
+<main class="page">
+    <div class="card card-body mx-auto mt-10 max-w-lg text-center">
+        <p class="text-5xl font-bold text-gray-300 dark:text-gray-600">{{ code }}</p>
+        <p class="mt-3 text-gray-700 dark:text-gray-200">{{ message }}</p>
+        <div class="mt-6 flex justify-center gap-2">
+            <button type="button" class="btn btn-secondary" onclick="history.back()"><i class="fas fa-arrow-left"></i> Go back</button>
+            <a href="{{ url_for('views.home') }}" class="btn btn-primary"><i class="fas fa-house"></i> Home</a>
+        </div>
+    </div>
+</main>
+{% endblock %}

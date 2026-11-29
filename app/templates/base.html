@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>{% block title %}{% endblock %}{% if self.title() %} · {% endif %}JClipper</title>
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="theme-color" id="theme-color" content="#f3f4f6">
+    <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/apple-touch-icon.png') }}">
+    <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='icons/favicon-32x32.png') }}">
+    <link rel="icon" type="image/png" sizes="16x16" href="{{ url_for('static', filename='icons/favicon-16x16.png') }}">
+    <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}">
+    <script>
+        // Apply the theme before first paint (no light/dark flash).
+        (function () {
+            var t = localStorage.getItem('theme');
+            var dark = t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches);
+            if (dark) document.documentElement.classList.add('dark');
+            document.getElementById('theme-color').setAttribute('content', dark ? '#111827' : '#f3f4f6');
+        })();
+    </script>
+    <link rel="stylesheet" href="{{ asset('dist/app.css') }}">
+    <link rel="stylesheet" href="{{ asset('dist/fa/css/all.min.css') }}">
+    {% block head %}{% endblock %}
+</head>
+<body>
+    {% set nav = [
+        ('views.movies', 'Movies', 'fa-film', ['/movies', '/media']),
+        ('views.tv', 'TV Shows', 'fa-tv', ['/tv']),
+        ('views.clips', 'Clips', 'fa-scissors', ['/clips']),
+    ] %}
+    <header class="sticky top-0 z-30 border-b border-gray-200 bg-gray-100/90 backdrop-blur dark:border-gray-800 dark:bg-gray-900/90" style="padding-top: env(safe-area-inset-top)">
+        <div class="mx-auto flex max-w-6xl items-center gap-2 px-4 py-2">
+            <a href="{{ url_for('views.home') }}" class="mr-2 flex items-center gap-2 rounded-lg py-1 pr-2">
+                <img src="{{ url_for('static', filename='img/logo.png') }}" width="36" height="36" alt="" class="rounded">
+                <span class="hidden text-lg font-semibold tracking-tight sm:inline">JClipper</span>
+            </a>
+            <nav class="flex flex-1 items-center gap-1" aria-label="Main">
+                {% for endpoint, label, icon, prefixes in nav %}
+                {% set active = request.path.startswith(prefixes | first) or (prefixes | length > 1 and request.path.startswith(prefixes[1])) %}
+                <a href="{{ url_for(endpoint) }}" class="nav-link" {% if active %}aria-current="page"{% endif %}>
+                    <i class="fas {{ icon }}"></i><span class="hidden sm:inline">{{ label }}</span>
+                    {% if endpoint == 'views.clips' and active_jobs %}<span class="badge badge-blue" title="Clips encoding">{{ active_jobs }}</span>{% endif %}
+                </a>
+                {% endfor %}
+            </nav>
+            <button type="button" id="theme-toggle" class="btn btn-ghost btn-icon" title="Toggle dark mode" aria-label="Toggle dark mode">
+                <i class="fas fa-moon"></i>
+            </button>
+        </div>
+    </header>
+
+    {% block content %}{% endblock %}
+
+    <div id="toasts" class="pointer-events-none fixed inset-x-0 bottom-4 z-50 mx-auto flex w-full max-w-sm flex-col gap-2 px-4" aria-live="polite"></div>
+
+    <dialog id="confirm-dialog" class="w-full max-w-sm rounded-xl border border-gray-200 bg-white p-0 text-gray-900 shadow-xl dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100">
+        <form method="dialog" class="p-5">
+            <h2 class="text-lg font-semibold" data-title>Are you sure?</h2>
+            <p class="mt-2 text-sm text-gray-600 dark:text-gray-300" data-message></p>
+            <div class="mt-5 flex justify-end gap-2">
+                <button value="cancel" class="btn btn-secondary">Cancel</button>
+                <button value="ok" class="btn btn-primary" data-ok>Confirm</button>
+            </div>
+        </form>
+    </dialog>
+
+    <script src="{{ asset('js/app.js') }}"></script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,66 @@
+{% extends 'base.html' %}
+{% from '_macros.html' import breadcrumbs, clip_data, format_badge with context %}
+{% block title %}{{ clip.title }}{% endblock %}
+{% block content %}
+<main class="page" data-clip="{{ clip_data(clip) }}">
+    {{ breadcrumbs([('Clips', url_for('views.clips'))], clip.title) }}
+
+    {% if is_new %}
+    <div class="alert alert-success mb-4"><i class="fas fa-circle-check mt-0.5"></i><span>Your clip is ready.</span></div>
+    {% endif %}
+
+    <div class="mb-4">
+        <h1 class="page-title">{{ clip.title }}</h1>
+        <div class="mt-2 flex flex-wrap items-center gap-2">
+            {{ format_badge(clip.format) }}
+            {% if clip.start is not none %}<span class="badge font-mono">{{ clip.start | short_ts }} → {{ clip.end | short_ts }}</span>{% endif %}
+            {% if clip.duration %}<span class="badge">{{ clip.duration | duration }}</span>{% endif %}
+            {% if clip.resolution %}<span class="badge">{{ clip.resolution }}</span>{% endif %}
+            {% for f in clip.flags %}<span class="badge">{{ 'Silent' if f == 'silent' else 'Subtitles' if f == 'subs' else f }}</span>{% endfor %}
+            <span class="badge">{{ clip.size | filesize }}</span>
+            <span class="hint" title="{{ clip.created | datetime }}">{{ clip.created | timeago }}</span>
+        </div>
+    </div>
+
+    <section class="card overflow-hidden">
+        <div class="flex justify-center bg-black">
+            {% if clip.is_audio %}
+            <div class="flex w-full flex-col items-center gap-4 bg-gray-900 px-6 py-10">
+                <i class="fas fa-music text-4xl text-gray-500"></i>
+                <audio src="{{ url_for('views.clip_file', name=clip.name) }}" controls preload="metadata" class="w-full max-w-lg"></audio>
+            </div>
+            {% elif clip.is_gif %}
+            <img src="{{ url_for('views.clip_file', name=clip.name) }}" alt="{{ clip.title }}" class="max-h-[70vh] max-w-full">
+            {% else %}
+            <video src="{{ url_for('views.clip_file', name=clip.name) }}" controls playsinline preload="metadata" class="max-h-[70vh] w-full" {% if is_new %}autoplay{% endif %}></video>
+            {% endif %}
+        </div>
+        <div class="card-body flex flex-wrap items-center gap-2">
+            <a href="{{ url_for('views.clip_file', name=clip.name, download=1) }}" class="btn btn-primary"><i class="fas fa-download"></i> Download</a>
+            <button type="button" class="btn btn-secondary" data-clip-action="share" data-requires-share data-busy-text="Preparing…"><i class="fas fa-share-nodes"></i> Share</button>
+            {% if s3_enabled %}
+            <button type="button" class="btn btn-secondary" data-clip-action="link" data-busy-text="Uploading…"><i class="fas fa-link"></i> Copy link</button>
+            {% endif %}
+            {% if source and clip.start is not none %}
+            <a href="{{ url_for('views.editor', media_id=source.id, start=clip.start | timestamp, end=clip.end | timestamp) }}" class="btn btn-secondary"><i class="fas fa-pen"></i> Edit as new clip</a>
+            {% endif %}
+            <button type="button" class="btn btn-ghost ml-auto text-red-600 dark:text-red-400" data-clip-action="delete" data-redirect="{{ url_for('views.clips') }}"><i class="fas fa-trash"></i> Delete</button>
+        </div>
+    </section>
+
+    {% if log_text %}
+    <details class="card mt-4">
+        <summary class="cursor-pointer select-none px-4 py-3 text-sm font-medium"><i class="fas fa-terminal mr-2 text-gray-400"></i>FFmpeg log</summary>
+        <pre class="max-h-96 overflow-auto whitespace-pre-wrap break-all px-4 pb-4 text-[11px] text-gray-600 dark:text-gray-300">{{ log_text }}</pre>
+    </details>
+    {% endif %}
+
+    <div class="mt-4 flex flex-wrap gap-2">
+        <a href="{{ url_for('views.clips') }}" class="btn btn-secondary"><i class="fas fa-arrow-left"></i> All clips</a>
+        {% if source %}<a href="{{ url_for('views.subtitles', media_id=source.id) }}" class="btn btn-secondary"><i class="fas fa-closed-captioning"></i> More from this {{ 'episode' if source.kind == 'episode' else 'movie' }}</a>{% endif %}
+    </div>
+</main>
+{% endblock %}
+{% block scripts %}
+{% if is_new %}<script>history.replaceState(null, '', location.pathname);</script>{% endif %}
+{% endblock %}

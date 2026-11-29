@@ -1,0 +1,38 @@
+{% extends 'base.html' %}
+{% from '_macros.html' import breadcrumbs, search_box, empty_state %}
+{% block title %}{{ show.name }} · {{ season.name }}{% endblock %}
+{% block content %}
+<main class="page">
+    {{ breadcrumbs([('TV Shows', url_for('views.tv')), (show.name, url_for('views.tv_show', show_id=show.id))], season.name) }}
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+            <h1 class="page-title">{{ show.name }}</h1>
+            <p class="page-subtitle">{{ season.name }} · <span id="ep-count"></span></p>
+        </div>
+        <a href="{{ url_for('views.tv_search', show_id=show.id, season=season.id) }}" class="btn btn-primary"><i class="fas fa-magnifying-glass"></i> Search this season</a>
+    </div>
+    {{ search_box('Filter episodes…', '#episode-list', counter='#ep-count', empty='#ep-empty') }}
+    <div class="card mt-4 overflow-hidden">
+        <ul class="list" id="episode-list">
+            {% for ep, label in episodes %}
+            <li data-name="{{ label | lower }}">
+                {% if ep.has_srt %}
+                <a href="{{ url_for('views.subtitles', media_id=ep.id) }}" class="list-row">
+                    <i class="fas fa-circle-play text-gray-400"></i>
+                    <span class="flex-1 truncate">{{ label }}</span>
+                    <i class="fas fa-chevron-right text-xs text-gray-400"></i>
+                </a>
+                {% else %}
+                <div class="list-row list-row-disabled" title="No matching .srt file for this episode">
+                    <i class="fas fa-circle-play text-gray-400"></i>
+                    <span class="flex-1 truncate">{{ label }}</span>
+                    <span class="badge badge-red">No subtitles</span>
+                </div>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        <div id="ep-empty" class="hidden">{{ empty_state('fa-magnifying-glass', 'No episodes match') }}</div>
+    </div>
+</main>
+{% endblock %}

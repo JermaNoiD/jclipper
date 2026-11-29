@@ -1,0 +1,94 @@
+{% extends 'base.html' %}
+{% from '_macros.html' import breadcrumbs, search_box, empty_state, clip_data, format_badge with context %}
+{% block title %}Clips{% endblock %}
+{% block content %}
+<main class="page-wide">
+    {{ breadcrumbs([], 'Clips') }}
+    <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div>
+            <h1 class="page-title">Clips</h1>
+            <p class="page-subtitle"><span id="clip-count"></span>{% if clips %} · {{ clips | sum(attribute='size') | filesize }}{% endif %}</p>
+        </div>
+        {% if clips %}
+        <button type="button" id="clear-all" class="btn btn-ghost text-red-600 dark:text-red-400"><i class="fas fa-trash"></i> Delete all</button>
+        {% endif %}
+    </div>
+
+    {% if clips %}
+    <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div class="flex-1">{{ search_box('Search clips…', '#clip-grid', counter='#clip-count', empty='#clip-empty') }}</div>
+        <div class="flex flex-wrap gap-2" id="format-chips">
+            <button type="button" class="chip" aria-pressed="true" data-group="">All</button>
+            {% for f in clips | map(attribute='format') | unique | sort %}<button type="button" class="chip uppercase" aria-pressed="false" data-group="{{ f }}">{{ f }}</button>{% endfor %}
+        </div>
+    </div>
+
+    <div id="clip-grid" class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {% for clip in clips %}
+        <article class="card group flex flex-col overflow-hidden" data-name="{{ (clip.title ~ ' ' ~ clip.name ~ ' ' ~ clip.format) | lower }}" data-group="{{ clip.format }}" data-clip="{{ clip_data(clip) }}">
+            <a href="{{ url_for('views.clip', name=clip.name) }}" class="relative block aspect-video bg-gray-200 dark:bg-gray-900">
+                {% if clip.is_audio %}
+                <div class="flex h-full items-center justify-center text-gray-400"><i class="fas fa-music text-3xl"></i></div>
+                {% else %}
+                <img src="{{ url_for('views.clip_thumb', name=clip.name) }}" alt="" loading="lazy" class="h-full w-full object-cover" onerror="this.remove()">
+                <div class="absolute inset-0 flex items-center justify-center opacity-0 transition group-hover:opacity-100"><i class="fas fa-circle-play text-4xl text-white drop-shadow-lg"></i></div>
+                {% endif %}
+                <span class="absolute left-2 top-2">{{ format_badge(clip.format) }}</span>
+                {% if clip.duration %}<span class="absolute bottom-2 right-2 rounded bg-black/70 px-1.5 py-0.5 font-mono text-[11px] text-white">{{ clip.duration | duration }}</span>{% endif %}
+            </a>
+            <div class="flex flex-1 flex-col gap-1 p-3">
+                <a href="{{ url_for('views.clip', name=clip.name) }}" class="line-clamp-2 font-medium hover:underline" title="{{ clip.title }}">{{ clip.title }}</a>
+                <p class="hint">
+                    {% if clip.start is not none %}<span class="font-mono">{{ clip.start | short_ts }}</span> · {% endif %}{% if clip.resolution %}{{ clip.resolution }} · {% endif %}{{ clip.size | filesize }} · <span title="{{ clip.created | datetime }}">{{ clip.created | timeago }}</span>
+                </p>
+                <div class="mt-auto flex items-center gap-1 pt-2">
+                    <a href="{{ url_for('views.clip_file', name=clip.name, download=1) }}" class="btn btn-ghost btn-sm" title="Download"><i class="fas fa-download"></i><span class="sr-only">Download</span></a>
+                    <button type="button" class="btn btn-ghost btn-sm" data-clip-action="share" data-requires-share title="Share"><i class="fas fa-share-nodes"></i><span class="sr-only">Share</span></button>
+                    {% if s3_enabled %}<button type="button" class="btn btn-ghost btn-sm" data-clip-action="link" title="Copy link"><i class="fas fa-link"></i><span class="sr-only">Copy link</span></button>{% endif %}
+                    <button type="button" class="btn btn-ghost btn-sm ml-auto text-red-600 dark:text-red-400" data-clip-action="delete" title="Delete"><i class="fas fa-trash"></i><span class="sr-only">Delete</span></button>
+                </div>
+            </div>
+        </article>
+        {% endfor %}
+    </div>
+    <div id="clip-empty" class="card mt-4 hidden">{{ empty_state('fa-magnifying-glass', 'No clips match') }}</div>
+    {% else %}
+    <div class="card">{{ empty_state('fa-scissors', 'No clips yet', 'Clips you create show up here.') }}</div>
+    {% endif %}
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+    const grid = document.getElementById('clip-grid');
+    const chips = document.getElementById('format-chips');
+    if (chips && grid) {
+        chips.addEventListener('click', (e) => {
+            const chip = e.target.closest('[data-group]');
+            if (!chip) return;
+            chips.querySelectorAll('[data-group]').forEach((c) => c.setAttribute('aria-pressed', String(c === chip)));
+            grid.dataset.group = chip.dataset.group;
+            grid.dispatchEvent(new Event('jc:filter'));
+        });
+    }
+    document.addEventListener('jc:clip-deleted', () => {
+        if (grid && !grid.children.length) location.reload();
+    });
+    const clearBtn = document.getElementById('clear-all');
+    if (clearBtn) {
+        clearBtn.addEventListener('click', async () => {
+            const n = grid ? grid.children.length : 0;
+            const ok = await JC.confirm('All ' + n + ' clips will be permanently deleted. This cannot be undone.', { title: 'Delete all clips?', confirmLabel: 'Delete all', danger: true });
+            if (!ok) return;
+            try {
+                const res = await JC.api('/api/clips/clear', { method: 'POST' });
+                JC.toast('Deleted ' + res.deleted + ' clips', 'success');
+            } catch (e) {
+                JC.toast(e.message, 'error');
+            }
+            setTimeout(() => location.reload(), 600);
+        });
+    }
+})();
+</script>
+{% endblock %}
