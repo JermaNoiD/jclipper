@@ -1,0 +1,231 @@
+"""HTML pages."""
+from __future__ import annotations
+
+import os
+import re
+from urllib.parse import urlparse
+
+from flask import Blueprint, abort, current_app, render_template, request, send_file, url_for
+
+from . import media as ff
+from . import services
+from .names import parse_timestamp
+
+bp = Blueprint('views', __name__)
+
+
+def safe_back(value: str | None, default: str) -> str:
+    """Only allow same-site relative 'back' links (no open redirects)."""
+    if not value:
+        return default
+    parsed = urlparse(value)
+    if parsed.scheme or parsed.netloc or not value.startswith('/') or value.startswith('//'):
+        return default
+    return value
+
+
+def media_or_404(media_id: str):
+    m = services().library.get(media_id)
+    if not m:
+        abort(404)
+    return m
+
+
+def media_back_url(m) -> str:
+    if m.kind == 'episode':
+        return url_for('views.tv_season', show_id=m.show_id, season_id=m.season_id)
+    return url_for('views.movies')
+
+
+def breadcrumbs_for(m) -> list[tuple[str, str | None]]:
+    lib = services().library
+    if m.kind == 'episode':
+        show, season = lib.season(m.season_id)
+        crumbs = [('TV Shows', url_for('views.tv'))]
+        if show:
+            crumbs.append((show.name, url_for('views.tv_show', show_id=show.id)))
+            crumbs.append((season.name, url_for('views.tv_season', show_id=show.id, season_id=season.id)))
+        return crumbs
+    return [('Movies', url_for('views.movies'))]
+
+
+# ----- browse ---------------------------------------------------------------
+
+@bp.route('/')
+def home():
+    svc = services()
+    lib = svc.library
+    recent = svc.clips.list()[:6]
+    return render_template('home.html', movie_count=len(lib.movies), show_count=len(lib.shows),
+                           episode_count=sum(s.episode_count for s in lib.shows), recent=recent,
+                           scanned_at=lib.scanned_at)
+
+
+@bp.route('/movies')
+def movies():
+    lib = services().library
+    groups = sorted({m.group for m in lib.movies if m.group})
+    return render_template('movies.html', movies=lib.movies, groups=groups)
+
+
+@bp.route('/tv')
+def tv():
+    return render_template('tv.html', shows=services().library.shows)
+
+
+@bp.route('/tv/<show_id>')
+def tv_show(show_id):
+    show = services().library.show(show_id)
+    if not show:
+        abort(404)
+    return render_template('tv_show.html', show=show)
+
+
+@bp.route('/tv/<show_id>/<season_id>')
+def tv_season(show_id, season_id):
+    lib = services().library
+    show, season = lib.season(season_id)
+    if not show or show.id != show_id:
+        abort(404)
+    episodes = [(ep, lib.episode_label(ep)) for ep in season.episodes]
+    return render_template('tv_season.html', show=show, season=season, episodes=episodes)
+
+
+@bp.route('/tv/<show_id>/search')
+def tv_search(show_id):
+    lib = services().library
+    show = lib.show(show_id)
+    if not show:
+        abort(404)
+    season_id = request.args.get('season')
+    seasons = [s for s in show.seasons if not season_id or s.id == season_id] or show.seasons
+    data = []
+    for season in seasons:
+        eps = []
+        for ep in season.episodes:
+            cues = lib.cues(ep)
+            if cues:
+                eps.append({'id': ep.id, 'label': lib.episode_label(ep),
+                            'cues': [[round(c.start, 3), round(c.end, 3), c.text] for c in cues]})
+        if eps:
+            data.append({'id': season.id, 'name': season.name, 'episodes': eps})
+    back = (url_for('views.tv_season', show_id=show.id, season_id=season_id)
+            if season_id and len(seasons) == 1 else url_for('views.tv_show', show_id=show.id))
+    return render_template('tv_search.html', show=show, data=data, back_url=back,
+                           scope=seasons[0].name if season_id and len(seasons) == 1 else 'All seasons')
+
+
+# ----- clip workflow ----------------------------------------------------------
+
+@bp.route('/media/<media_id>')
+def subtitles(media_id):
+    m = media_or_404(media_id)
+    cues = services().library.cues(m)
+    return render_template(
+        'subtitles.html', media=m,
+        cues=[[round(c.start, 3), round(c.end, 3), c.text] for c in cues],
+        back_url=safe_back(request.args.get('back'), media_back_url(m)),
+        crumbs=breadcrumbs_for(m),
+        query=request.args.get('q', ''),
+        sel_start=request.args.get('start', ''), sel_end=request.args.get('end', ''),
+    )
+
+
+@bp.route('/media/<media_id>/clip')
+def editor(media_id):
+    svc = services()
+    m = media_or_404(media_id)
+    try:
+        start = parse_timestamp(request.args.get('start'))
+        end = parse_timestamp(request.args.get('end'))
+    except ValueError:
+        abort(400, 'Missing or invalid start/end time. Pick a range on the subtitles page.')
+    if end <= start:
+        abort(400, 'The end time must be after the start time.')
+    try:
+        info = ff.probe(m.path)
+    except ff.FFmpegError as e:
+        return render_template('error.html', code=500, message=str(e)), 500
+    # Subtitle lines around the selection, drawn as markers on the trim timeline.
+    window_lo, window_hi = start - 900, end + 900
+    near = [[round(c.start, 3), round(c.end, 3), c.text] for c in svc.library.cues(m)
+            if c.end >= window_lo and c.start <= window_hi]
+    return render_template(
+        'editor.html', media=m, info=info, start=start, end=end, cues=near,
+        crumbs=breadcrumbs_for(m) + [(m.title, url_for('views.subtitles', media_id=m.id))],
+        default_audio=ff.default_audio_index(info, svc.config.default_language),
+        formats=ff.FORMATS, presets=ff.PRESETS,
+        pad=svc.config.preview_pad_seconds, max_clip=svc.config.max_clip_seconds,
+        back_url=url_for('views.subtitles', media_id=m.id, start=request.args.get('start'),
+                         end=request.args.get('end')),
+    )
+
+
+@bp.route('/media/<media_id>/stream')
+def stream(media_id):
+    """Serve a library file directly; only allowed for browser-playable MP4 sources."""
+    m = media_or_404(media_id)
+    if not m.path.lower().endswith('.mp4') or not ff.probe(m.path).browser_playable:
+        abort(404)
+    return send_file(m.path, mimetype='video/mp4', conditional=True)
+
+
+@bp.route('/previews/<key>.mp4')
+def preview_file(key):
+    if not re.fullmatch(r'[0-9a-f]{32}', key):
+        abort(404)
+    path = services().previews.path(key)
+    if not os.path.exists(path):
+        abort(404)
+    return send_file(path, mimetype='video/mp4', conditional=True, max_age=3600)
+
+
+# ----- clips (history) ------------------------------------------------------
+
+def clip_or_404(name: str):
+    clip = services().clips.get(name)
+    if not clip:
+        abort(404)
+    return clip
+
+
+@bp.route('/clips')
+def clips():
+    return render_template('clips.html', clips=services().clips.list())
+
+
+@bp.route('/clips/<name>')
+def clip(name):
+    svc = services()
+    c = clip_or_404(name)
+    source = svc.library.get(c.media_id) if c.media_id else None
+    return render_template('clip.html', clip=c, source=source, log_text=svc.clips.read_log(c.name),
+                           is_new=request.args.get('new') == '1')
+
+
+@bp.route('/files/<name>')
+def clip_file(name):
+    c = clip_or_404(name)
+    download = request.args.get('download') == '1'
+    return send_file(c.path, mimetype=c.mime, conditional=True, as_attachment=download, download_name=c.name)
+
+
+@bp.route('/thumbs/<name>.jpg')
+def clip_thumb(name):
+    thumb = services().clips.thumbnail(name)
+    if not thumb:
+        abort(404)
+    return send_file(thumb, mimetype='image/jpeg', conditional=True, max_age=86400)
+
+
+@bp.route('/sw.js')
+def service_worker():
+    resp = send_file(os.path.join(current_app.static_folder, 'js', 'sw.js'), mimetype='application/javascript')
+    resp.headers['Cache-Control'] = 'no-cache'
+    resp.headers['Service-Worker-Allowed'] = '/'
+    return resp
+
+
+@bp.route('/healthz')
+def healthz():
+    return {'status': 'ok', 'scanned_at': services().library.scanned_at}

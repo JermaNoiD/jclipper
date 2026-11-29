@@ -1,0 +1,214 @@
+"""JSON API used by the front end."""
+from __future__ import annotations
+
+from flask import Blueprint, abort, jsonify, request, url_for
+
+from . import media as ff
+from . import services
+from .names import parse_timestamp
+from .s3 import S3Error
+
+bp = Blueprint('api', __name__, url_prefix='/api')
+
+
+class ApiError(Exception):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+@bp.errorhandler(ApiError)
+def _api_error(e: ApiError):
+    return jsonify(error=str(e)), e.status
+
+
+@bp.before_request
+def _require_json_for_writes():
+    # Cross-site forms can't send application/json without a CORS preflight, so this
+    # doubles as CSRF protection for the state-changing endpoints.
+    if request.method in ('POST', 'DELETE', 'PUT') and not request.is_json:
+        return jsonify(error='Expected a JSON request body'), 415
+
+
+def _body() -> dict:
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+def _media(media_id: str):
+    m = services().library.get(media_id)
+    if not m:
+        raise ApiError('That video is no longer in the library. Try rescanning.', 404)
+    return m
+
+
+def _range(start_raw, end_raw) -> tuple[float, float]:
+    try:
+        start = parse_timestamp(start_raw)
+        end = parse_timestamp(end_raw)
+    except ValueError as e:
+        raise ApiError(f'Invalid time: {e}') from e
+    if end <= start:
+        raise ApiError('The end time must be after the start time.')
+    return start, end
+
+
+# ----- library --------------------------------------------------------------
+
+@bp.get('/library')
+def library_status():
+    lib = services().library
+    return jsonify(scanning=lib.scanning, scanned_at=lib.scanned_at, movies=len(lib.movies), shows=len(lib.shows))
+
+
+@bp.post('/library/rescan')
+def library_rescan():
+    started = services().rescan_async()
+    return jsonify(started=started, scanning=True), 202
+
+
+# ----- previews ---------------------------------------------------------------
+
+@bp.get('/media/<media_id>/preview')
+def media_preview(media_id):
+    svc = services()
+    m = _media(media_id)
+    start, end = _range(request.args.get('start'), request.args.get('end'))
+    try:
+        info = ff.probe(m.path)
+    except ff.FFmpegError as e:
+        raise ApiError(str(e), 500) from e
+    if m.path.lower().endswith('.mp4') and info.browser_playable:
+        return jsonify(status='ready', url=url_for('views.stream', media_id=m.id), offset=0, duration=info.duration)
+    try:
+        pad = max(0, min(int(request.args.get('pad', svc.config.preview_pad_seconds)), 1800))
+    except ValueError:
+        pad = svc.config.preview_pad_seconds
+    render_start = max(0.0, start - pad)
+    render_end = end + pad
+    if info.duration:
+        render_end = min(render_end, info.duration)
+    result = svc.previews.request(m.path, render_start, render_end - render_start,
+                                  retry=request.args.get('retry') == '1')
+    if result['status'] == 'ready':
+        return jsonify(status='ready', url=url_for('views.preview_file', key=result.pop('key')),
+                       offset=render_start, duration=info.duration)
+    if result['status'] == 'error':
+        return jsonify(status='error', message=result.get('message')), 500
+    return jsonify(result)
+
+
+# ----- jobs ---------------------------------------------------------------------
+
+def _options(body: dict, info: ff.MediaInfo) -> ff.ClipOptions:
+    fmt = str(body.get('format', 'mp4')).lower()
+    if fmt not in ff.FORMATS:
+        raise ApiError(f'Unsupported format: {fmt}')
+    try:
+        scale = float(body.get('scale', 1.0))
+        crf = int(body.get('crf', 23))
+        audio_index = int(body.get('audio_index', 0))
+    except (TypeError, ValueError) as e:
+        raise ApiError('Invalid numeric option') from e
+    if not 0.05 <= scale <= 1.0:
+        raise ApiError('Scale must be between 0.05 and 1.0')
+    if not 0 <= crf <= 51:
+        raise ApiError('CRF must be between 0 and 51')
+    if info.audio and not 0 <= audio_index < len(info.audio):
+        raise ApiError('Invalid audio stream')
+    preset = str(body.get('preset', 'veryfast'))
+    if preset not in ff.PRESETS:
+        raise ApiError(f'Unknown preset: {preset}')
+    silent = bool(body.get('silent')) and fmt == 'mp4'
+    return ff.ClipOptions(format=fmt, scale=scale, audio_index=audio_index, crf=crf, preset=preset,
+                          silent=silent, burn_subs=bool(body.get('burn_subs')) and fmt in ff.VIDEO_FORMATS)
+
+
+@bp.post('/jobs')
+def create_job():
+    svc = services()
+    body = _body()
+    m = _media(str(body.get('media_id', '')))
+    start, end = _range(body.get('start'), body.get('end'))
+    if end - start > svc.config.max_clip_seconds:
+        raise ApiError(f'Clips are limited to {svc.config.max_clip_seconds} seconds (MAX_CLIP_SECONDS).')
+    try:
+        info = ff.probe(m.path)
+    except ff.FFmpegError as e:
+        raise ApiError(str(e), 500) from e
+    if info.duration and start >= info.duration:
+        raise ApiError('The start time is past the end of the video.')
+    if info.duration:
+        end = min(end, info.duration)
+    opts = _options(body, info)
+    if opts.burn_subs and not m.srt:
+        raise ApiError('This video has no subtitle file to burn in.')
+    job = svc.jobs.submit(m, start, end, opts)
+    return jsonify(_job_json(job)), 201
+
+
+def _job_json(job) -> dict:
+    data = job.to_dict()
+    if job.clip_name:
+        data['clip_url'] = url_for('views.clip', name=job.clip_name, new=1)
+    return data
+
+
+@bp.get('/jobs/<job_id>')
+def get_job(job_id):
+    job = services().jobs.get(job_id)
+    if not job:
+        raise ApiError('Job not found (the server may have restarted).', 404)
+    return jsonify(_job_json(job))
+
+
+@bp.post('/jobs/<job_id>/cancel')
+def cancel_job(job_id):
+    job = services().jobs.cancel(job_id)
+    if not job:
+        raise ApiError('Job not found', 404)
+    return jsonify(_job_json(job))
+
+
+# ----- clips --------------------------------------------------------------------
+
+def _clip(name: str):
+    c = services().clips.get(name)
+    if not c:
+        raise ApiError('Clip not found', 404)
+    return c
+
+
+@bp.post('/clips/<name>/link')
+def clip_link(name):
+    svc = services()
+    c = _clip(name)
+    try:
+        return jsonify(url=svc.s3.link(c))
+    except S3Error as e:
+        raise ApiError(str(e), 502) from e
+
+
+@bp.delete('/clips/<name>')
+def clip_delete(name):
+    c = _clip(name)
+    try:
+        services().clips.delete(c.name)
+    except OSError as e:
+        raise ApiError(f'Could not delete: {e.strerror}', 500) from e
+    return jsonify(deleted=c.name)
+
+
+@bp.post('/clips/clear')
+def clips_clear():
+    deleted, failed = services().clips.delete_all()
+    if failed:
+        raise ApiError(f'Deleted {deleted} clips, {failed} could not be deleted.', 500)
+    return jsonify(deleted=deleted)
+
+
+@bp.app_errorhandler(405)
+def _method_not_allowed(e):
+    if request.path.startswith('/api/'):
+        return jsonify(error='Method not allowed'), 405
+    abort(404)

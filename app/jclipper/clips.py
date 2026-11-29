@@ -1,0 +1,229 @@
+"""Finished clips in OUTPUT_DIR, with JSON metadata sidecars, logs and thumbnails."""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import threading
+import time
+from dataclasses import dataclass, field
+
+from . import media as ff
+from .names import ParsedClipName, parse_clip_basename
+
+log = logging.getLogger('jclipper.clips')
+
+
+@dataclass
+class Clip:
+    name: str
+    path: str
+    format: str
+    size: int
+    created: float
+    title: str
+    start: float | None = None
+    end: float | None = None
+    resolution: str = ''
+    flags: tuple = ()
+    media_id: str = ''
+    options: dict = field(default_factory=dict)
+    s3: dict = field(default_factory=dict)
+
+    @property
+    def duration(self) -> float | None:
+        if self.start is None or self.end is None:
+            return None
+        return max(0.0, self.end - self.start)
+
+    @property
+    def mime(self) -> str:
+        return ff.MIME_TYPES.get(self.format, 'application/octet-stream')
+
+    @property
+    def is_audio(self) -> bool:
+        return self.format in ff.AUDIO_FORMATS
+
+    @property
+    def is_gif(self) -> bool:
+        return self.format == 'gif'
+
+    @property
+    def parsed(self) -> ParsedClipName:
+        return ParsedClipName(self.title, self.start, self.end, self.resolution, self.flags)
+
+
+class ClipStore:
+    def __init__(self, config):
+        self.config = config
+        self.output_dir = config.output_dir
+        self.meta_dir = os.path.join(config.meta_dir, 'meta')
+        self.log_dir = os.path.join(config.meta_dir, 'logs')
+        self.thumb_dir = os.path.join(config.meta_dir, 'thumbs')
+        self._thumb_lock = threading.Lock()
+        self._meta_lock = threading.Lock()
+        for d in (self.output_dir, self.meta_dir, self.log_dir, self.thumb_dir):
+            os.makedirs(d, exist_ok=True)
+
+    # ----- paths --------------------------------------------------------
+
+    def is_valid_name(self, name: str) -> bool:
+        if not name or name != os.path.basename(name) or name.startswith('.') or '\x00' in name:
+            return False
+        ext = os.path.splitext(name)[1].lower().lstrip('.')
+        return ext in ff.FORMATS
+
+    def path_for(self, name: str) -> str | None:
+        """Absolute path of a clip if `name` is a valid existing clip, else None."""
+        if not self.is_valid_name(name):
+            return None
+        path = os.path.join(self.output_dir, name)
+        return path if os.path.isfile(path) else None
+
+    def _meta_path(self, name: str) -> str:
+        return os.path.join(self.meta_dir, name + '.json')
+
+    def log_path(self, name: str) -> str:
+        return os.path.join(self.log_dir, name + '.log')
+
+    def thumb_path(self, name: str) -> str:
+        return os.path.join(self.thumb_dir, name + '.jpg')
+
+    def unique_name(self, stem: str, ext: str) -> str:
+        name = f'{stem}.{ext}'
+        n = 2
+        while os.path.exists(os.path.join(self.output_dir, name)):
+            name = f'{stem}_{n}.{ext}'
+            n += 1
+        return name
+
+    # ----- metadata -----------------------------------------------------
+
+    def read_meta(self, name: str) -> dict:
+        try:
+            with open(self._meta_path(name), 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    def write_meta(self, name: str, meta: dict) -> None:
+        with self._meta_lock:
+            tmp = self._meta_path(name) + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(meta, f, indent=2)
+            os.replace(tmp, self._meta_path(name))
+
+    def update_meta(self, name: str, **changes) -> dict:
+        meta = self.read_meta(name)
+        meta.update(changes)
+        self.write_meta(name, meta)
+        return meta
+
+    # ----- queries ------------------------------------------------------
+
+    def get(self, name: str) -> Clip | None:
+        path = self.path_for(name)
+        if not path:
+            return None
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        meta = self.read_meta(name)
+        parsed = parse_clip_basename(name)
+        return Clip(
+            name=name,
+            path=path,
+            format=os.path.splitext(name)[1].lower().lstrip('.'),
+            size=st.st_size,
+            created=meta.get('created') or st.st_mtime,
+            title=meta.get('title') or parsed.title,
+            start=meta.get('start', parsed.start),
+            end=meta.get('end', parsed.end),
+            resolution=meta.get('resolution') or parsed.resolution,
+            flags=tuple(meta.get('flags') or parsed.flags),
+            media_id=meta.get('media_id', ''),
+            options=meta.get('options') or {},
+            s3=meta.get('s3') or {},
+        )
+
+    def list(self) -> list[Clip]:
+        try:
+            names = os.listdir(self.output_dir)
+        except OSError as e:
+            log.error('Cannot list OUTPUT_DIR %s: %s', self.output_dir, e)
+            return []
+        clips = [c for c in (self.get(n) for n in names if self.is_valid_name(n)) if c]
+        clips.sort(key=lambda c: c.created, reverse=True)
+        return clips
+
+    def read_log(self, name: str) -> str:
+        try:
+            with open(self.log_path(name), 'r', encoding='utf-8', errors='replace') as f:
+                return f.read()
+        except OSError:
+            return ''
+
+    # ----- mutations ----------------------------------------------------
+
+    def add(self, src_path: str, name: str, meta: dict, log_text: str = '') -> Clip:
+        """Move a finished file into OUTPUT_DIR (atomic when on the same filesystem)."""
+        dest = os.path.join(self.output_dir, name)
+        tmp_dest = os.path.join(self.output_dir, f'.{name}.partial')
+        shutil.move(src_path, tmp_dest)
+        os.replace(tmp_dest, dest)
+        meta = dict(meta, created=time.time())
+        self.write_meta(name, meta)
+        if log_text:
+            with open(self.log_path(name), 'w', encoding='utf-8') as f:
+                f.write(log_text)
+        return self.get(name)
+
+    def _remove_sidecars(self, name: str) -> None:
+        for p in (self._meta_path(name), self.log_path(name), self.thumb_path(name)):
+            try:
+                os.remove(p)
+            except FileNotFoundError:
+                pass
+
+    def delete(self, name: str) -> bool:
+        path = self.path_for(name)
+        if not path:
+            return False
+        os.remove(path)
+        self._remove_sidecars(name)
+        log.info('Deleted clip %s', name)
+        return True
+
+    def delete_all(self) -> tuple[int, int]:
+        deleted = failed = 0
+        for clip in self.list():
+            try:
+                self.delete(clip.name)
+                deleted += 1
+            except OSError as e:
+                log.error('Failed to delete %s: %s', clip.name, e)
+                failed += 1
+        return deleted, failed
+
+    # ----- thumbnails ---------------------------------------------------
+
+    def thumbnail(self, name: str) -> str | None:
+        """Path to a JPEG thumbnail for a video/gif clip, generated on first request."""
+        clip = self.get(name)
+        if not clip or clip.is_audio:
+            return None
+        thumb = self.thumb_path(name)
+        if os.path.exists(thumb) and os.path.getmtime(thumb) >= os.path.getmtime(clip.path) - 1:
+            return thumb
+        with self._thumb_lock:
+            if os.path.exists(thumb):
+                return thumb
+            try:
+                at = (clip.duration or 0) / 2 if not clip.is_gif else 0
+                ff.make_thumbnail(clip.path, thumb, at=at)
+            except Exception as e:
+                log.warning('Thumbnail failed for %s: %s', name, e)
+                return None
+        return thumb
