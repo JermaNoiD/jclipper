@@ -19,7 +19,7 @@ from .names import format_duration, format_size, format_timestamp
 from .previews import PreviewManager
 from .s3 import S3Uploader
 
-__version__ = '2.0.0'
+__version__ = '2.1.0'
 
 log = logging.getLogger('jclipper')
 
