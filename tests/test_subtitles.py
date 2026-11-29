@@ -146,96 +146,126 @@ def test_bulk_extract_and_status(client, svc):
 # ----- Bazarr ----------------------------------------------------------------------
 
 class FakeBazarr:
-    """Stands in for Bazarr's HTTP API; PATCH writes an .srt next to the video like Bazarr does."""
+    """Stands in for Bazarr's HTTP API.
 
-    def __init__(self, svc, movies_remote='/data/movies', find=True):
-        self.svc, self.remote, self.find, self.calls = svc, movies_remote, find, []
-        self.written = []
+    GET providers/movies lists candidates (Whisper scores low, like the real thing); POST queues a
+    "Manually downloading" job that writes the .srt next to the video after `delay` job polls."""
+
+    def __init__(self, svc, movies_remote='/data/movies', candidates=None, save=True, delay=1, profile=1):
+        self.svc, self.remote, self.save, self.delay, self.profile = svc, movies_remote, save, delay, profile
+        self.candidates = candidates if candidates is not None else [
+            {'provider': 'opensubtitlescom', 'language': 'en', 'score': 90, 'hearing_impaired': 'False', 'forced': 'False', 'subtitle': 'os-1'},
+            {'provider': 'whisperai', 'language': 'en', 'score': 33, 'hearing_impaired': 'False', 'forced': 'False', 'subtitle': 'wh-1'},
+            {'provider': 'whisperai', 'language': 'fr', 'score': 33, 'hearing_impaired': 'False', 'forced': 'False', 'subtitle': 'wh-fr'},
+        ]
+        self.calls, self.written, self.jobs = [], [], [{'job_id': 7, 'job_name': 'Synced movies', 'status': 'completed'}]
+        self.pending = None
 
     def __call__(self, method, path, params=None, timeout=None):
         self.calls.append((method, path, dict(params or {})))
         local_root = self.svc.config.movies_dir
         if method == 'GET' and path == 'movies':
-            return {'data': [{'radarrId': i + 1, 'path': m.path.replace(local_root, self.remote)}
+            return {'data': [{'radarrId': i + 1, 'path': m.path.replace(local_root, self.remote), 'profileId': self.profile}
                              for i, m in enumerate(self.svc.library.movies)], 'total': 0}
-        if method == 'PATCH' and path == 'movies/subtitles':
-            target = self.svc.library.movies[params['radarrid'] - 1]
-            if self.find:
-                dest = os.path.splitext(target.path)[0] + '.en.srt'
-                with open(dest, 'w', encoding='utf-8') as f:
-                    f.write('1\n00:00:00,500 --> 00:00:01,500\nFrom Bazarr\n')
-                self.written.append(dest)
+        if method == 'GET' and path == 'providers/movies':
+            return {'data': self.candidates}
+        if method == 'POST' and path == 'providers/movies':
+            job = {'job_id': 8, 'job_name': 'Manually downloading Subtitles for x', 'status': 'running'}
+            self.jobs.append(job)
+            self.pending = (job, self.svc.library.movies[params['radarrid'] - 1], self.delay)
             return None
+        if method == 'GET' and path == 'system/jobs':
+            if self.pending:
+                job, target, left = self.pending
+                if left <= 0:
+                    if self.save:
+                        dest = os.path.splitext(target.path)[0] + '.en.srt'
+                        with open(dest, 'w', encoding='utf-8') as f:
+                            f.write('1\n00:00:00,500 --> 00:00:01,500\nFrom Bazarr\n')
+                        self.written.append(dest)
+                    job['status'] = 'completed'
+                    self.pending = None
+                else:
+                    self.pending = (job, target, left - 1)
+            return {'data': self.jobs}
         raise AssertionError(f'unexpected Bazarr call {method} {path}')
+
+    def cleanup(self):
+        for p in self.written:
+            if os.path.exists(p):
+                os.remove(p)  # the media fixture is shared across tests
 
 
 @pytest.fixture()
-def bazarr_svc(svc):
+def bazarr_svc(svc, monkeypatch):
+    import jclipper.bazarr as bz
+    monkeypatch.setattr(bz, 'POLL_SECONDS', 0.05)
     svc.config.bazarr_url = 'http://bazarr.test'
     svc.config.bazarr_api_key = 'k'
     svc.config.bazarr_path_map = [('/data/movies', svc.config.movies_dir)]
     return svc
 
 
+def run_find(client, m):
+    assert post(client, f'/api/media/{m.id}/subtitles/bazarr').status_code == 202
+    return wait_for(lambda: (lambda s: s if s['task']['state'] in ('done', 'error') else None)(
+        client.get(f'/api/media/{m.id}/subtitles').get_json()))
+
+
 @needs_ffmpeg
-def test_bazarr_fetch_maps_paths_and_picks_up_the_srt(client, bazarr_svc):
+@pytest.mark.parametrize('provider, expected', [('whisperai', 'wh-1'), ('', 'os-1')])
+def test_bazarr_downloads_the_chosen_candidate(client, bazarr_svc, provider, expected):
     svc = bazarr_svc
+    svc.config.bazarr_provider = provider
     wait_for(lambda: not svc.subtitles.probing)
     fake = FakeBazarr(svc)
     svc.bazarr._request = fake
     m = movie(svc, 'No Subs')
     assert 'data-find data-media-id' in client.get('/movies').get_data(as_text=True)
     try:
-        assert post(client, f'/api/media/{m.id}/subtitles/bazarr').status_code == 202
-        status = wait_for(lambda: (lambda s: s if s['task']['state'] in ('done', 'error') else None)(
-            client.get(f'/api/media/{m.id}/subtitles').get_json()))
+        status = run_find(client, m)
         assert status['task']['state'] == 'done' and status['ready'], status
-        patch = next(c for c in fake.calls if c[0] == 'PATCH')
-        assert patch[2] == {'radarrid': svc.library.movies.index(m) + 1, 'language': 'en', 'forced': 'False', 'hi': 'False'}
+        post_call = next(c for c in fake.calls if c[0] == 'POST')
+        assert post_call[2]['subtitle'] == expected and post_call[2]['radarrid'] == svc.library.movies.index(m) + 1
+        assert post_call[2]['hi'] == 'False' and post_call[2]['forced'] == 'False'
         assert m.sub_state == 'external' and svc.library.cues(m)[0].text == 'From Bazarr'
     finally:
-        for p in fake.written:
-            os.remove(p)  # the media fixture is shared across tests
+        fake.cleanup()
 
 
 @needs_ffmpeg
-def test_bazarr_reports_nothing_found_and_unmanaged(client, bazarr_svc):
+def test_bazarr_failures_are_explained(client, bazarr_svc):
     svc = bazarr_svc
     wait_for(lambda: not svc.subtitles.probing)
     m = movie(svc, 'No Subs')
 
-    svc.bazarr._request = FakeBazarr(svc, find=False)
-    post(client, f'/api/media/{m.id}/subtitles/bazarr')
-    s = wait_for(lambda: (lambda s: s if s['task']['state'] in ('done', 'error') else None)(
-        client.get(f'/api/media/{m.id}/subtitles').get_json()))
-    assert s['task']['state'] == 'error' and "couldn't find EN subtitles" in s['task']['error']
+    svc.config.bazarr_provider = 'whisperai'
+    svc.bazarr._request = FakeBazarr(svc, candidates=[{'provider': 'opensubtitlescom', 'language': 'en', 'score': 90, 'subtitle': 'x'}])
+    s = run_find(client, m)
+    assert s['task']['state'] == 'error' and 'no EN subtitles from whisperai' in s['task']['error']
+
+    svc.bazarr._request = FakeBazarr(svc, save=False)  # job finishes but no file appears
+    s = run_find(client, m)
+    assert s['task']['state'] == 'error' and 'finished without saving' in s['task']['error']
 
     svc.bazarr._movies = {}  # drop the cached index
+    svc.bazarr._request = FakeBazarr(svc, profile=None)  # Bazarr won't search without a language profile
+    s = run_find(client, m)
+    assert s['task']['state'] == 'error' and 'no language profile in Bazarr' in s['task']['error']
+
+    svc.bazarr._movies = {}
     svc.bazarr._request = FakeBazarr(svc, movies_remote='/elsewhere')  # paths don't line up
-    post(client, f'/api/media/{m.id}/subtitles/bazarr')
-    s = wait_for(lambda: (lambda s: s if s['task']['state'] in ('done', 'error') else None)(
-        client.get(f'/api/media/{m.id}/subtitles').get_json()))
+    s = run_find(client, m)
     assert s['task']['state'] == 'error' and "doesn't manage this movie" in s['task']['error']
 
 
 @needs_ffmpeg
-def test_bazarr_slow_transcription_is_reported_and_picked_up_later(client, bazarr_svc):
-    from jclipper.bazarr import BazarrTimeout
+def test_bazarr_late_file_is_picked_up_when_opening_the_movie(client, bazarr_svc):
     svc = bazarr_svc
     wait_for(lambda: not svc.subtitles.probing)
     m = movie(svc, 'No Subs')
-    fake = FakeBazarr(svc)
-
-    def slow(method, path, params=None, timeout=None):
-        if method == 'PATCH':
-            raise BazarrTimeout('timed out')
-        return fake(method, path, params, timeout)
-    svc.bazarr._request = slow
-    post(client, f'/api/media/{m.id}/subtitles/bazarr')
-    s = wait_for(lambda: (lambda s: s if s['task']['state'] in ('done', 'error') else None)(
-        client.get(f'/api/media/{m.id}/subtitles').get_json()))
-    assert 'still working' in s['task']['error']
-    # Bazarr finishes later and saves the file; opening the movie picks it up without a rescan.
+    assert 'No subtitles for this video' in client.get(f'/media/{m.id}').get_data(as_text=True)
+    # Bazarr (or the user) saves the file after the fact; opening the movie picks it up without a rescan.
     dest = os.path.splitext(m.path)[0] + '.en.srt'
     with open(dest, 'w', encoding='utf-8') as f:
         f.write('1\n00:00:00,500 --> 00:00:01,500\nLate\n')

@@ -21,7 +21,7 @@ from .s3 import S3Uploader
 from .subtitles import SubtitleService
 from .bazarr import Bazarr
 
-__version__ = '2.3.0'
+__version__ = '2.3.1'
 
 log = logging.getLogger('jclipper')
 

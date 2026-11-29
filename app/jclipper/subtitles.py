@@ -43,12 +43,13 @@ class Task:
         self.state = 'queued'  # queued | running | done | error
         self.progress: float | None = None
         self.error = ''
+        self.message = ''
         self.started = time.time()
         self.finished: float | None = None
 
     def to_dict(self) -> dict:
         return {'kind': self.kind, 'state': self.state, 'progress': self.progress, 'error': self.error,
-                'elapsed': round((self.finished or time.time()) - self.started, 1)}
+                'message': self.message, 'elapsed': round((self.finished or time.time()) - self.started, 1)}
 
 
 class SubtitleService:

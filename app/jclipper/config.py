@@ -65,6 +65,7 @@ class Config:
 
     bazarr_url: str = ''
     bazarr_api_key: str = ''
+    bazarr_provider: str = ''  # provider to download from (e.g. 'whisperai'); '' = best-scoring candidate
     bazarr_path_map: list = field(default_factory=list)  # [(bazarr_prefix, local_prefix), ...]
 
     ffmpeg_log: bool = False
@@ -113,6 +114,7 @@ class Config:
             share_expiry_days=max(0, _int('SHARE_EXPIRY_DAYS', 0)),
             bazarr_url=os.getenv('BAZARR_URL', '').strip().rstrip('/'),
             bazarr_api_key=os.getenv('BAZARR_API_KEY', '').strip(),
+            bazarr_provider=os.getenv('BAZARR_PROVIDER', '').strip().lower(),
             bazarr_path_map=_path_map(os.getenv('BAZARR_PATH_MAP', '')),
             ffmpeg_log=_bool('FFMPEG_LOG_ENABLED', False),
             scan_log=_bool('STARTUP_SCAN_LOG_ENABLED', False),

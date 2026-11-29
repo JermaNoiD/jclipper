@@ -22,7 +22,9 @@ log = logging.getLogger('jclipper.bazarr')
 
 INDEX_TTL = 900
 LIST_TIMEOUT = 60
-DOWNLOAD_TIMEOUT = 600  # Bazarr searches every provider before answering
+SEARCH_TIMEOUT = 300  # providers are queried live when listing candidates
+WAIT_LIMIT = 2 * 3600  # Whisper transcriptions of a full movie can take a long time
+POLL_SECONDS = 5
 
 
 class BazarrError(RuntimeError):
@@ -44,6 +46,7 @@ class Bazarr:
         self._series: dict[str, int] = {}
         self._series_at = 0.0
         self._episodes: dict[int, tuple[float, dict[str, int]]] = {}
+        self._profiles: dict[tuple[str, int], int | None] = {}  # Bazarr language profile per movie/series
 
     @property
     def enabled(self) -> bool:
@@ -95,10 +98,11 @@ class Bazarr:
             if self._movies and not refresh and time.time() - self._movies_at < INDEX_TTL:
                 return self._movies
         data = self._request('GET', 'movies', {'start': 0, 'length': -1}) or {}
-        index = {self._key(self.local_path(m.get('path', ''))): m['radarrId']
-                 for m in data.get('data', []) if m.get('path') and m.get('radarrId')}
+        rows = [m for m in data.get('data', []) if m.get('path') and m.get('radarrId')]
+        index = {self._key(self.local_path(m['path'])): m['radarrId'] for m in rows}
         with self._lock:
             self._movies, self._movies_at = index, time.time()
+            self._profiles.update({('movie', m['radarrId']): m.get('profileId') for m in rows})
         return index
 
     def _series_index(self, refresh: bool = False) -> dict[str, int]:
@@ -106,10 +110,11 @@ class Bazarr:
             if self._series and not refresh and time.time() - self._series_at < INDEX_TTL:
                 return self._series
         data = self._request('GET', 'series', {'start': 0, 'length': -1}) or {}
-        index = {self._key(self.local_path(s.get('path', ''))): s['sonarrSeriesId']
-                 for s in data.get('data', []) if s.get('path') and s.get('sonarrSeriesId')}
+        rows = [s for s in data.get('data', []) if s.get('path') and s.get('sonarrSeriesId')]
+        index = {self._key(self.local_path(s['path'])): s['sonarrSeriesId'] for s in rows}
         with self._lock:
             self._series, self._series_at = index, time.time()
+            self._profiles.update({('series', s['sonarrSeriesId']): s.get('profileId') for s in rows})
         return index
 
     def _episode_index(self, series_id: int, refresh: bool = False) -> dict[str, int]:
@@ -144,12 +149,38 @@ class Bazarr:
         raise BazarrError("Bazarr doesn't manage this episode (it isn't in Sonarr, or the paths differ: see BAZARR_PATH_MAP).")
 
     # ----- downloads ------------------------------------------------------------------
+    #
+    # Bazarr's automatic search ("PATCH .../subtitles") only keeps candidates above its minimum
+    # score, and treats WhisperAI as a fallback that is off by default. A Whisper transcription
+    # typically scores ~33%, so it never wins there. Instead we do what Bazarr's "Manual search"
+    # dialog does: list every provider's candidates, pick one (BAZARR_PROVIDER, e.g. whisperai,
+    # or the best-scoring one), and download exactly that. Both calls only queue a Bazarr job, so
+    # we then follow the job and watch for the .srt to appear next to the video.
+
+    def pick_candidate(self, candidates: list[dict]) -> dict | None:
+        lang = self.config.default_language
+        usable = [c for c in candidates
+                  if (c.get('language') or '').split(':')[0] == lang and str(c.get('forced')) != 'True' and c.get('subtitle')]
+        preferred = self.config.bazarr_provider
+        if preferred:
+            usable = [c for c in usable if c.get('provider') == preferred]
+        # Prefer non-HI, then the score Bazarr gave it.
+        usable.sort(key=lambda c: (str(c.get('hearing_impaired')) == 'True', -(c.get('score') or 0)))
+        return usable[0] if usable else None
+
+    def _jobs(self) -> list[dict]:
+        try:
+            data = self._request('GET', 'system/jobs')
+        except BazarrError:
+            return []
+        jobs = data.get('data', data) if isinstance(data, dict) else data
+        return jobs if isinstance(jobs, list) else []
 
     def fetch(self, media) -> Task:
         """Ask Bazarr to download subtitles for a video, in the background."""
         with self.subtitles._lock:
             current = self.subtitles.tasks.get(media.id)
-            if current and current.state in ('queued', 'running'):
+            if current and current.kind == 'bazarr' and current.state in ('queued', 'running'):
                 return current
             task = Task('bazarr')
             self.subtitles.tasks[media.id] = task
@@ -158,23 +189,58 @@ class Bazarr:
 
     def _run(self, media, task: Task) -> None:
         task.state = 'running'
+        lang = self.config.default_language.upper()
         try:
             ids = self.lookup(media)
-            params = dict(ids, language=self.config.default_language, forced='False', hi='False')
-            endpoint = 'movies/subtitles' if media.kind == 'movie' else 'episodes/subtitles'
-            log.info('Asking Bazarr for %s subtitles: %s', self.config.default_language, media.title)
-            try:
-                self._request('PATCH', endpoint, params, timeout=DOWNLOAD_TIMEOUT)
-            except BazarrTimeout as e:
-                # Bazarr keeps going after we stop waiting (WhisperAI transcriptions can take a long time);
-                # opening the video later re-checks its folder and picks the .srt up.
-                raise BazarrError('Bazarr is still working on it (transcription providers like WhisperAI can take a '
-                                  'long time). The subtitles will appear here once Bazarr saves them.') from e
-            if not self.library.refresh_external(media):
-                raise BazarrError(f"Bazarr couldn't find {self.config.default_language.upper()} subtitles for this video. "
-                                  'Check its providers and language profile, or try again later.')
-            task.state, task.progress = 'done', 1.0
-            log.info('Bazarr downloaded subtitles for %s', media.title)
+            kind = 'movies' if media.kind == 'movie' else 'episodes'
+            owner = ('movie', ids['radarrid']) if kind == 'movies' else ('series', ids['seriesid'])
+            if self._profiles.get(owner, 0) is None:
+                # Bazarr's manual search crashes (HTTP 500) without a language profile.
+                what = 'movie' if kind == 'movies' else 'show'
+                raise BazarrError(f"This {what} has no language profile in Bazarr, so Bazarr won't search for it. "
+                                  f"Assign one in Bazarr ({'Movies' if kind == 'movies' else 'Series'} → Edit → "
+                                  "Languages Profile), then try again.")
+            task.message = 'Asking Bazarr for candidates…'
+            search = {'radarrid': ids['radarrid']} if kind == 'movies' else {'episodeid': ids['episodeid']}
+            found = self._request('GET', f'providers/{kind}', search, timeout=SEARCH_TIMEOUT) or {}
+            candidates = found.get('data', []) if isinstance(found, dict) else found
+            pick = self.pick_candidate(candidates or [])
+            if not pick:
+                which = f' from {self.config.bazarr_provider}' if self.config.bazarr_provider else ''
+                raise BazarrError(f"Bazarr's providers offered no {lang} subtitles{which} for this video.")
+            provider = pick['provider']
+            log.info('Bazarr: downloading %s subtitles for %s from %s (score %s)', lang, media.title, provider, pick.get('score'))
+
+            last_job = max((j.get('job_id') or 0 for j in self._jobs()), default=0)
+            self._request('POST', f'providers/{kind}', dict(
+                ids, hi='False', forced='False', original_format='False', provider=provider, subtitle=pick['subtitle']))
+            task.message = ('Whisper is transcribing the audio' if provider == 'whisperai'
+                            else f'Downloading from {provider}')
+
+            deadline = time.time() + WAIT_LIMIT
+            while time.time() < deadline:
+                if self.library.refresh_external(media):
+                    task.state, task.progress = 'done', 1.0
+                    log.info('Bazarr saved subtitles for %s (%s)', media.title, provider)
+                    return
+                ours = [j for j in self._jobs() if (j.get('job_id') or 0) > last_job
+                        and str(j.get('job_name', '')).startswith('Manually downloading')]
+                job = max(ours, key=lambda j: j.get('job_id') or 0) if ours else None
+                if job and job.get('status') in ('completed', 'failed'):
+                    time.sleep(2)  # the file can land a moment after the job is marked done
+                    if self.library.refresh_external(media):
+                        continue
+                    raise BazarrError(f'{provider} finished without saving {lang} subtitles. Check Bazarr\'s logs.')
+                if job and job.get('status') == 'pending':
+                    task.message = 'Waiting in Bazarr\'s queue'
+                elif job:
+                    task.message = ('Whisper is transcribing the audio' if provider == 'whisperai'
+                                    else f'Downloading from {provider}')
+                time.sleep(POLL_SECONDS)
+            raise BazarrError('Bazarr is still working on it. The subtitles will appear here once Bazarr saves them.')
+        except BazarrTimeout as e:
+            task.state, task.error = 'error', f'Bazarr took too long to answer ({e}).'
+            log.warning('Bazarr fetch timed out for %s: %s', media.title, e)
         except BazarrError as e:
             task.state, task.error = 'error', str(e)
             log.warning('Bazarr fetch failed for %s: %s', media.title, e)
