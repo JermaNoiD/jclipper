@@ -1,45 +1,45 @@
-# Stage 1: Build Python dependencies
+# Stage 1: front-end assets (Tailwind CSS build + self-hosted Font Awesome)
+FROM node:20-alpine AS assets
+WORKDIR /build
+COPY package.json package-lock.json tailwind.config.js ./
+RUN npm ci --no-audit --no-fund --loglevel=error
+COPY app/templates app/templates
+COPY app/static app/static
+RUN npm run build
+
+# Stage 2: Python dependencies
 FROM python:3.12-slim AS python-builder
-
-# Set working directory
 WORKDIR /app
-
-# Copy requirements and install Python dependencies
 COPY requirements.txt .
 RUN pip install --no-cache-dir --target=/install -r requirements.txt && \
     find /install -name 'gunicorn' -type f -exec cp {} /install/bin/ \; && \
     chmod +x /install/bin/gunicorn
 
-# Stage 2: Runtime image
+# Stage 3: runtime image
 FROM python:3.12-slim
-
-# Set working directory
 WORKDIR /app
 
-# Install FFmpeg from the distribution packages. Unlike the old static build,
-# this includes hardware acceleration support (NVENC/NVDEC), so previews can be
-# rendered on the GPU when one is available. The app falls back to software
-# encoding (libx264) automatically when no GPU is present.
-RUN apt-get update && apt-get install -y \
-    ffmpeg \
+# Distribution FFmpeg includes NVENC/NVDEC support, so previews render on the GPU
+# when one is available; otherwise everything falls back to software encoding.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy Python dependencies and gunicorn binary from python-builder stage
 COPY --from=python-builder /install /usr/local/lib/python3.12/site-packages
 COPY --from=python-builder /install/bin/gunicorn /usr/local/bin/gunicorn
-ENV PYTHONPATH=/usr/local/lib/python3.12/site-packages
+ENV PYTHONPATH=/usr/local/lib/python3.12/site-packages \
+    PYTHONUNBUFFERED=1
 
-# Copy application code
 COPY app/ .
+COPY --from=assets /build/app/static/dist ./static/dist
 
-# Set default environment variables (can be overridden with docker run)
-ENV MOVIES_DIR=/movies
-ENV TEMP_DIR=/tmp/jclipper
-ENV VIDEO_EXTENSIONS=mp4,mkv,avi,mov,wmv,flv
+ENV MOVIES_DIR=/movies \
+    TEMP_DIR=/tmp/jclipper \
+    VIDEO_EXTENSIONS=mp4,mkv,avi,mov,wmv,flv
 
-# Expose port
 EXPOSE 5000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
+    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:5000/healthz', timeout=4).status == 200 else 1)"
 
-# Run with gunicorn - single worker with threads, since the app uses in-process
-# state (active_processes, video_info_cache) and threading for background encodes
-CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "1", "--threads", "4", "app:app"]
+# One worker: jobs, previews and the library index live in process memory.
+# Threads serve page/API/stream requests while encodes run in background threads.
+CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "1", "--threads", "8", "--timeout", "120", "app:app"]

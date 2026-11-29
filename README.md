@@ -12,7 +12,7 @@ Using Docker Compose:
    ```bash
    cp .env.sample .env
    ```
-   Set at least `SECRET_KEY` (a long random string). Optionally set the `S3_*` values to enable uploads.
+   Optionally set the `S3_*` values to enable shareable links.
 
 2. Copy the sample compose file and set your volume paths:
    ```bash
@@ -27,52 +27,39 @@ Using Docker Compose:
    The app will be accessible at `http://[server IP]:5000`.
 
 All configuration lives in `.env` (loaded via `env_file`). Key values:
-- `MOVIES_DIR`, `TV_SHOWS_DIR`, `OUTPUT_DIR` — paths inside the container; map your host dirs to these in the compose `volumes`
-- `SECRET_KEY` — required, set to a long random string
-- `S3_*` — enable S3 upload (leave blank to disable); `S3_LINK_FORMAT` is `basic` or `presigned` (use `presigned` for S3-compatible stores without anonymous read access, e.g. Garage)
-- `EXCLUDED_FOLDERS` — comma-separated folder names to skip when scanning (e.g. `@eaDir` on Synology)
-- `FFMPEG_LOG_ENABLED`, `STARTUP_SCAN_LOG_ENABLED` — set to `false` to reduce console noise
+- `MOVIES_DIR`, `TV_SHOWS_DIRS`, `OUTPUT_DIR`: paths inside the container. Map your host dirs to these in the compose `volumes`.
+- `S3_*`: enable S3 links (leave blank to disable). `S3_LINK_FORMAT` is `basic` or `presigned` (use `presigned` for S3-compatible stores without anonymous read access, e.g. Garage).
+- `EXCLUDED_FOLDERS`: comma-separated folder names to skip when scanning (e.g. `@eaDir` on Synology).
+- `MAX_CONCURRENT_JOBS`, `MAX_CLIP_SECONDS`, `GIF_FPS`: encoding limits and GIF frame rate.
+- `FFMPEG_LOG_ENABLED`, `STARTUP_SCAN_LOG_ENABLED`: extra console logging.
 
-#### Select Movie or TV show workflow from the home page
+## Usage
 
-#### Select your movie or tv show season>episode
-The home page should show a list of your movie files if they've been mapped correctly. The app has been programmed to search recursively through the /movies folder for the common extensions listed in the VIDEO_EXTENSIONS environment variable. Any folders listed in the EXCLUDED_FOLDERS environment variable are skipped during the scan, which is useful for hiding NAS metadata folders (e.g. @eaDir on Synology) that show up in your library.
-Select a valid movie to proceed to the subtitle page.
-For TV shows, select the show, then a season, then an episode, then its subtitle file.
+### 1. Pick a movie or episode
+Choose **Movies** or **TV Shows** (Show → Season → Episode). The library is scanned at startup; use **Rescan library** on the home page after adding media.
+Videos need a matching `.srt` next to them (`Movie.srt` or `Movie.en.srt`; `DEFAULT_LANGUAGE` is preferred). Videos without one are greyed out with a *No subtitles* tag. This matches a Plex-style library layout.
 
-Movies that don't contain a matching .srt file in the same movie folder will be colored greyed out, and present a red "subtitle file not found" tag. The .srt file name must match the movie file name, not including the extension or language signifier. (e.g. "en.srt" or "fr.srt")
-I have a library that was set up for Plex, and so I built this app around that type of library organization.
+For TV shows, **Search all subtitles** finds a quote across every episode of a show (or one season) and jumps straight to it.
 
-#### Select the time stamps for your clip
-This will display the .srt file for the movie.
-Search for the quote to navigate directly to that part of the .srt file, or scroll to it. 
-- The first click sets the start point of the clip.
-- The second click sets the end point of the clip
-- Click the clear button, to clear your markers
-Click proceed to continue to the output settings page.
+### 2. Select the lines
+Search for a quote (Enter / Shift+Enter cycles through matches), click the first line, then click the last line. A single line is a valid clip too. Shift-click extends a selection, Esc clears it. **Continue** opens the editor (the preview starts rendering right away).
 
+### 3. Trim and choose the output
+- The preview shows your range with some context around it. Drag the yellow handles, type exact times, nudge by ±0.1s, or press **I** / **O** to set start/end at the playhead. Subtitle lines are marked on the timeline. Increase **Context** if you need to reach further.
+- **Format**: MP4 (video + audio), GIF (palette-optimised, defaults to ~480px wide), MP3 or WAV (audio only).
+- **Size**, **Audio track** (multi-audio files), **Silent**, **Burn in subtitles**, and **Advanced** quality/speed settings for MP4. Your choices are remembered.
 
-#### Output Settings
-If you need to add some seconds of time flanking the clip to capture a certain moment outside the .srt timestamp, this can be done by adding some seconds to the padding field. 
-Scale factor allows you to scale the resolution of the output clip down from the native file resolution.
-Format allows you to select:
-- mp4 for audio/video
-- gif for video only
-- mp3 for audio only
-- wav for audio only (uncompressed)
+**Create clip** shows real progress with an ETA. You can cancel, reload, or leave the page: the clip still finishes and shows up under **Clips**.
 
-Advanced options (CRF, preset, audio bitrate) and audio-stream selection (for multi-audio files) are also available.
+### 4. Clips
+Each clip has its own page with a player, details, **Download**, **Share** (native share sheet on phones), **Copy link** (S3), **Edit as new clip**, and **Delete**. The **Clips** page lists everything newest first with thumbnails, search and format filters.
 
-Click Generate to create the clip. For 4k files this may take a minute depending on how large the clip is
+Clip metadata, logs and thumbnails live in a hidden `.jclipper` folder inside `OUTPUT_DIR`. Clips made by older versions are still listed.
 
-
-#### Preview Page
-This should show you a live preview of your video as well as the ability to download it, Upload to S3, modify the settings (deletes the existing clip), or cancel back to the movie page (Also deletes the existing clip). 
-
-
-#### History
-Previously generated clips are listed under **History**, where you can re-preview, download, upload to S3, or delete them.
-
+## Development
+- App code: `app/jclipper/` (Flask app factory, library scanner, FFmpeg jobs, previews, S3), templates in `app/templates/`, JS in `app/static/js/`.
+- CSS is Tailwind, built into `app/static/dist/` (along with self-hosted Font Awesome) during the Docker build. For local work: `npm install && npm run build` (or `npm run watch`).
+- Tests (need `ffmpeg` on PATH): `pip install -r requirements-dev.txt && pytest`.
 
 ### Roadmap
 - Add GPU encoding support for final clip output (preview encoding is already GPU-accelerated)

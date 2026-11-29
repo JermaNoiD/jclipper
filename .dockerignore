@@ -6,3 +6,7 @@ __pycache__/
 __pycache__
 tests/
 .git/
+node_modules/
+app/static/dist/
+.env
+.pytest_cache/

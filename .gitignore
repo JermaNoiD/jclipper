@@ -6,3 +6,6 @@ docker-compose.yml
 *.pyc
 __pycache__/
 AGENTS.md
+node_modules/
+app/static/dist/
+.pytest_cache/
