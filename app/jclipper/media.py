@@ -301,6 +301,20 @@ def make_thumbnail(source: str, dest: str, at: float = 0.0, width: int = 320) ->
     os.replace(tmp, dest)
 
 
+def make_poster(source: str, dest: str, audio: bool = False, at: float = 0.0, width: int = 1280) -> None:
+    """Large preview image for link cards: a video frame, or a waveform for audio clips."""
+    tmp = dest + '.tmp.jpg'
+    if audio:
+        cmd = ['ffmpeg', '-hide_banner', '-nostdin', '-y', '-i', source, '-filter_complex',
+               'aformat=channel_layouts=mono,showwavespic=s=1200x630:colors=#3b82f6,'
+               'pad=1200:630:0:0:color=#111827,format=yuvj420p', '-frames:v', '1', '-q:v', '3', tmp]
+    else:
+        cmd = ['ffmpeg', '-hide_banner', '-nostdin', '-y', '-ss', f'{max(0.0, at):.3f}', '-i', source,
+               '-frames:v', '1', '-vf', f"scale='min({width},iw)':-2", '-q:v', '3', tmp]
+    subprocess.run(cmd, capture_output=True, timeout=120, check=True)
+    os.replace(tmp, dest)
+
+
 def detect_nvenc() -> bool:
     if not os.path.exists('/dev/nvidia0'):
         return False

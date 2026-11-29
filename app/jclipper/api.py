@@ -179,32 +179,75 @@ def _clip(name: str):
     return c
 
 
+def _share_json(svc, clip, info: dict | None) -> dict:
+    if not info:
+        return {'shared': False, 'url': None, 'expires': None}
+    return {'shared': True, 'url': info.get('url'), 'expires': info.get('expires'),
+            'page': svc.s3.public, 'url_expires': info.get('url_expires')}
+
+
 @bp.post('/clips/<name>/link')
 def clip_link(name):
+    """Share with the existing/default expiry and return the link (Copy link button)."""
     svc = services()
     c = _clip(name)
     try:
-        return jsonify(url=svc.s3.link(c))
+        url = svc.s3.link(c)
     except S3Error as e:
         raise ApiError(str(e), 502) from e
+    data = _share_json(svc, c, svc.s3.share_info(svc.clips.get(c.name)))
+    data['url'] = url
+    return jsonify(data)
+
+
+@bp.post('/clips/<name>/share')
+def clip_share(name):
+    """Create or update a share. Body: {"expires_days": 0 for never | N}."""
+    svc = services()
+    c = _clip(name)
+    body = _body()
+    try:
+        expires = svc.s3.expiry_from_days(body.get('expires_days', svc.config.share_expiry_days))
+        info = svc.s3.share(c, expires)
+    except S3Error as e:
+        raise ApiError(str(e), 502 if 'Upload' in str(e) or 'configured' in str(e) else 400) from e
+    return jsonify(_share_json(svc, c, info))
+
+
+@bp.delete('/clips/<name>/share')
+def clip_unshare(name):
+    svc = services()
+    c = _clip(name)
+    ok = svc.s3.unshare(c)
+    return jsonify(shared=False, removed=ok,
+                   warning=None if ok else 'S3 could not be reached; the link will be removed on the next retry.')
 
 
 @bp.delete('/clips/<name>')
 def clip_delete(name):
+    svc = services()
     c = _clip(name)
+    s3_ok = svc.s3.unshare(c, update_meta=False)
     try:
-        services().clips.delete(c.name)
+        svc.clips.delete(c.name)
     except OSError as e:
         raise ApiError(f'Could not delete: {e.strerror}', 500) from e
-    return jsonify(deleted=c.name)
+    return jsonify(deleted=c.name,
+                   warning=None if s3_ok else 'Deleted locally. The shared link will be removed from S3 on the next retry.')
 
 
 @bp.post('/clips/clear')
 def clips_clear():
-    deleted, failed = services().clips.delete_all()
+    svc = services()
+    s3_failed = 0
+    for c in svc.clips.list():
+        if not svc.s3.unshare(c, update_meta=False):
+            s3_failed += 1
+    deleted, failed = svc.clips.delete_all()
     if failed:
         raise ApiError(f'Deleted {deleted} clips, {failed} could not be deleted.', 500)
-    return jsonify(deleted=deleted)
+    return jsonify(deleted=deleted,
+                   warning=f'{s3_failed} shared links will be removed from S3 on the next retry.' if s3_failed else None)
 
 
 @bp.app_errorhandler(405)

@@ -90,6 +90,8 @@ def create_app(config: Config | None = None, scan: bool = True) -> Flask:
     app.register_blueprint(views_bp)
     app.register_blueprint(api_bp)
     _register_error_handlers(app)
+    if scan:
+        svc.s3.start_sweeper(app)
     return app
 
 
@@ -118,6 +120,16 @@ def _register_template_helpers(app: Flask) -> None:
                 return f"{n} {unit}{'s' if n != 1 else ''} ago"
         return 'just now'
 
+    def timeuntil(ts: float) -> str:
+        delta = ts - time.time()
+        if delta <= 0:
+            return 'soon'
+        for unit, secs in (('year', 31536000), ('month', 2592000), ('week', 604800), ('day', 86400), ('hour', 3600)):
+            if delta >= secs:
+                n = int(delta // secs)
+                return f"in {n} {unit}{'s' if n != 1 else ''}"
+        return 'in under an hour'
+
     app.jinja_env.globals.update(asset=asset, app_version=__version__)
     app.jinja_env.filters.update(
         timestamp=lambda s: format_timestamp(s) if s is not None else '',
@@ -125,13 +137,15 @@ def _register_template_helpers(app: Flask) -> None:
         duration=lambda s: format_duration(s) if s is not None else '',
         filesize=format_size,
         timeago=timeago,
+        timeuntil=timeuntil,
         datetime=lambda ts: time.strftime('%Y-%m-%d %H:%M', time.localtime(ts)),
     )
 
     @app.context_processor
     def inject():
         svc = app.extensions['jclipper']
-        return {'s3_enabled': svc.config.s3_enabled, 'active_jobs': len(svc.jobs.active())}
+        return {'s3_enabled': svc.config.s3_enabled, 's3_public': svc.s3.public,
+                'share_expiry_days': svc.config.share_expiry_days, 'active_jobs': len(svc.jobs.active())}
 
 
 def _register_error_handlers(app: Flask) -> None:

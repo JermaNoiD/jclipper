@@ -207,11 +207,12 @@
   };
 
   JC.deleteClip = async function (clip) {
-    const ok = await JC.confirm('"' + clip.title + '" will be permanently deleted.', { title: 'Delete clip?', confirmLabel: 'Delete', danger: true });
+    const msg = '"' + clip.title + '" will be permanently deleted' + (clip.shared ? ', and its shared link will stop working.' : '.');
+    const ok = await JC.confirm(msg, { title: 'Delete clip?', confirmLabel: 'Delete', danger: true });
     if (!ok) return false;
     try {
-      await JC.api('/api/clips/' + encodeURIComponent(clip.name), { method: 'DELETE' });
-      JC.toast('Clip deleted', 'success');
+      const res = await JC.api('/api/clips/' + encodeURIComponent(clip.name), { method: 'DELETE' });
+      JC.toast(res.warning || 'Clip deleted', res.warning ? 'info' : 'success');
       return true;
     } catch (e) {
       JC.toast(e.message, 'error');

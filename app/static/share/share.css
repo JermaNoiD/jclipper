@@ -1,0 +1,38 @@
+/* JClipper share pages. Uploaded to <bucket>/_share/share.css and kept in sync by JClipper:
+   edit app/static/share/ in the repo and redeploy; every share page picks up the change. */
+:root { color-scheme: dark light; --bg:#f3f4f6; --card:#fff; --border:#e5e7eb; --text:#111827; --muted:#6b7280; --badge:#f3f4f6; --btn2:#e5e7eb; --btn2h:#d1d5db; --accent:#2563eb; --accenth:#1d4ed8; }
+@media (prefers-color-scheme: dark) { :root { --bg:#111827; --card:#1f2937; --border:#374151; --text:#f3f4f6; --muted:#9ca3af; --badge:#374151; --btn2:#374151; --btn2h:#4b5563; } }
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body.jc-enhanced { min-height: 100vh; display: block; background: var(--bg); color: var(--text); font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.jc-header { display: flex; align-items: center; gap: .5rem; max-width: 56rem; margin: 0 auto; padding: .9rem 1rem; font-weight: 600; letter-spacing: -.01em; }
+.jc-header svg { width: 1.25rem; height: 1.25rem; color: #3b82f6; }
+.jc-main { max-width: 56rem; margin: 0 auto; padding: 0 1rem 2rem; }
+.jc-title { font-size: 1.5rem; line-height: 1.25; margin: .25rem 0 .5rem; letter-spacing: -.02em; }
+.jc-meta { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
+.jc-badge { display: inline-flex; align-items: center; border-radius: .375rem; padding: .1rem .5rem; font-size: .75rem; font-weight: 500; background: var(--badge); }
+.jc-badge:empty { display: none; }
+.jc-badge.jc-fmt { background: #dbeafe; color: #1e40af; text-transform: uppercase; }
+@media (prefers-color-scheme: dark) { .jc-badge.jc-fmt { background: rgb(30 58 138 / .6); color: #bfdbfe; } }
+.jc-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+.jc-card { background: var(--card); border: 1px solid var(--border); border-radius: .75rem; overflow: hidden; box-shadow: 0 1px 2px rgb(0 0 0 / .05); }
+.jc-media { background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.jc-media video, .jc-media img { display: block; width: 100%; max-height: 75vh; object-fit: contain; }
+.jc-media audio { width: 100%; max-width: 32rem; margin: 1.5rem; }
+.jc-media.jc-audio { background: #111827; }
+.jc-media.jc-audio img { max-height: 40vh; width: auto; max-width: 100%; margin-top: 1.5rem; border-radius: .5rem; }
+.jc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: 1rem; }
+.jc-btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; border: 0; border-radius: .5rem; padding: .55rem 1rem; font: inherit; font-size: .875rem; font-weight: 500; cursor: pointer; text-decoration: none; transition: background-color .15s; white-space: nowrap; }
+.jc-btn svg { width: 1rem; height: 1rem; }
+.jc-btn-primary { background: var(--accent); color: #fff; }
+.jc-btn-primary:hover { background: var(--accenth); }
+.jc-btn-secondary { background: var(--btn2); color: var(--text); }
+.jc-btn-secondary:hover { background: var(--btn2h); }
+.jc-btn:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+.jc-hidden { display: none !important; }
+.jc-expiry { margin-left: auto; font-size: .75rem; color: var(--muted); }
+.jc-expired { padding: 3rem 1rem; text-align: center; color: var(--muted); }
+.jc-footer { max-width: 56rem; margin: 0 auto; padding: 0 1rem 2rem; font-size: .75rem; color: var(--muted); }
+.jc-toast { position: fixed; left: 50%; bottom: 1.25rem; transform: translateX(-50%) translateY(200%); background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: .5rem; padding: .6rem 1rem; font-size: .875rem; box-shadow: 0 10px 25px rgb(0 0 0 / .25); transition: transform .2s; }
+.jc-toast.jc-show { transform: translateX(-50%) translateY(0); }

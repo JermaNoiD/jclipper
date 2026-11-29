@@ -1,0 +1,38 @@
+<!-- JClipper share page layout. Uploaded to <bucket>/_share/share.html and kept in sync by JClipper.
+     share.js fills the [data-jc] slots with the clip's details (as text, never as HTML) and moves
+     the clip's media element into [data-jc-media]. Remove a slot to hide that piece. -->
+<header class="jc-header">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"/></svg>
+  JClipper
+</header>
+<main class="jc-main">
+  <h1 class="jc-title" data-jc="title"></h1>
+  <div class="jc-meta">
+    <span class="jc-badge jc-fmt" data-jc="format"></span>
+    <span class="jc-badge jc-mono" data-jc="range"></span>
+    <span class="jc-badge" data-jc="duration"></span>
+    <span class="jc-badge" data-jc="resolution"></span>
+    <span class="jc-badge" data-jc="size"></span>
+  </div>
+  <div class="jc-card">
+    <div data-jc-media></div>
+    <div class="jc-expired jc-hidden" data-jc-expired>This link has expired.</div>
+    <div class="jc-actions" data-jc-actions>
+      <a class="jc-btn jc-btn-primary" data-jc-download>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+        Download
+      </a>
+      <button type="button" class="jc-btn jc-btn-secondary" data-jc-copy>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+        Copy link
+      </button>
+      <button type="button" class="jc-btn jc-btn-secondary jc-hidden" data-jc-share>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.59 13.51 6.83 3.98M15.41 6.51l-6.82 3.98"/></svg>
+        Share
+      </button>
+      <span class="jc-expiry" data-jc="expiry"></span>
+    </div>
+  </div>
+</main>
+<footer class="jc-footer">Shared with JClipper</footer>
+<div class="jc-toast" role="status" aria-live="polite" data-jc-toast></div>

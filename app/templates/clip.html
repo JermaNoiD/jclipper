@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% from '_macros.html' import breadcrumbs, clip_data, format_badge with context %}
+{% from '_macros.html' import breadcrumbs, clip_data, format_badge, share_badge with context %}
 {% block title %}{{ clip.title }}{% endblock %}
 {% block content %}
 <main class="page" data-clip="{{ clip_data(clip) }}">
@@ -18,6 +18,7 @@
             {% if clip.resolution %}<span class="badge">{{ clip.resolution }}</span>{% endif %}
             {% for f in clip.flags %}<span class="badge">{{ 'Silent' if f == 'silent' else 'Subtitles' if f == 'subs' else f }}</span>{% endfor %}
             <span class="badge">{{ clip.size | filesize }}</span>
+            {{ share_badge(clip) }}
             <span class="hint" title="{{ clip.created | datetime }}">{{ clip.created | timeago }}</span>
         </div>
     </div>
@@ -38,15 +39,46 @@
         <div class="card-body flex flex-wrap items-center gap-2">
             <a href="{{ url_for('views.clip_file', name=clip.name, download=1) }}" class="btn btn-primary"><i class="fas fa-download"></i> Download</a>
             <button type="button" class="btn btn-secondary" data-clip-action="share" data-requires-share data-busy-text="Preparing…"><i class="fas fa-share-nodes"></i> Share</button>
-            {% if s3_enabled %}
-            <button type="button" class="btn btn-secondary" data-clip-action="link" data-busy-text="Uploading…"><i class="fas fa-link"></i> Copy link</button>
-            {% endif %}
             {% if source and clip.start is not none %}
             <a href="{{ url_for('views.editor', media_id=source.id, start=clip.start | timestamp, end=clip.end | timestamp) }}" class="btn btn-secondary"><i class="fas fa-pen"></i> Edit as new clip</a>
             {% endif %}
             <button type="button" class="btn btn-ghost ml-auto text-red-600 dark:text-red-400" data-clip-action="delete" data-redirect="{{ url_for('views.clips') }}"><i class="fas fa-trash"></i> Delete</button>
         </div>
     </section>
+
+
+    {% if s3_enabled %}
+    <section class="card mt-4" id="share-panel">
+        <div class="card-body space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2 class="card-title"><i class="fas fa-link mr-2 text-gray-400"></i>Share link</h2>
+                <span id="share-status" class="hint"></span>
+            </div>
+            <div id="share-none" class="hidden space-y-3">
+                <p class="text-sm text-gray-600 dark:text-gray-300">{% if s3_public %}Upload this clip to S3 and get a public link with a preview card (Discord, Messenger, iMessage) and a page with Download and Copy link buttons.{% else %}Upload this clip to S3 and get a temporary download link (presigned links last at most 7 days).{% endif %}</p>
+            </div>
+            <div id="share-active" class="hidden space-y-3">
+                <div class="flex gap-2">
+                    <input id="share-url" class="input input-mono text-xs" readonly aria-label="Share link">
+                    <button type="button" id="share-copy" class="btn btn-primary"><i class="fas fa-copy"></i> Copy</button>
+                    <a id="share-open" class="btn btn-secondary btn-icon" target="_blank" rel="noopener" title="Open share page" aria-label="Open share page"><i class="fas fa-arrow-up-right-from-square"></i></a>
+                </div>
+            </div>
+            <div class="flex flex-wrap items-end gap-2">
+                <label class="flex-1 sm:flex-none">
+                    <span class="label">Link expires</span>
+                    <select id="share-expiry" class="input sm:w-48">
+                        {% for d, l in [(0, 'Never'), (1, 'In 1 day'), (7, 'In 7 days'), (30, 'In 30 days'), (90, 'In 90 days'), (365, 'In 1 year')] %}
+                        <option value="{{ d }}" {% if d == share_expiry_days %}selected{% endif %}>{{ l }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+                <button type="button" id="share-create" class="btn btn-primary"><i class="fas fa-cloud-arrow-up"></i> <span>Create link</span></button>
+                <button type="button" id="share-remove" class="btn btn-ghost ml-auto hidden text-red-600 dark:text-red-400"><i class="fas fa-link-slash"></i> Remove link</button>
+            </div>
+        </div>
+    </section>
+    {% endif %}
 
     {% if log_text %}
     <details class="card mt-4">
@@ -62,5 +94,73 @@
 </main>
 {% endblock %}
 {% block scripts %}
+{% if s3_enabled %}
+<script id="share-state" type="application/json">{{ share_state | tojson }}</script>
+<script>
+(function () {
+    const clipName = {{ clip.name | tojson }};
+    const api = '/api/clips/' + encodeURIComponent(clipName) + '/share';
+    let state = JSON.parse(document.getElementById('share-state').textContent);
+    const $ = (id) => document.getElementById(id);
+    const createBtn = $('share-create');
+
+    function fmtDate(ts) {
+        return new Date(ts * 1000).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    }
+    function render() {
+        $('share-none').classList.toggle('hidden', state.shared);
+        $('share-active').classList.toggle('hidden', !state.shared);
+        $('share-remove').classList.toggle('hidden', !state.shared);
+        createBtn.querySelector('span').textContent = state.shared ? 'Update expiry' : 'Create link';
+        if (state.shared) {
+            $('share-url').value = state.url || '';
+            $('share-open').href = state.url || '#';
+            $('share-status').textContent = state.expires ? 'Expires ' + fmtDate(state.expires) : 'Never expires';
+            if (state.expires) {
+                // Preselect the closest option to the current expiry.
+                const days = (state.expires - Date.now() / 1000) / 86400;
+                const opts = [...$('share-expiry').options].map((o) => Number(o.value)).filter((v) => v > 0);
+                const best = opts.reduce((a, b) => Math.abs(b - days) < Math.abs(a - days) ? b : a, opts[0]);
+                $('share-expiry').value = String(best);
+            } else {
+                $('share-expiry').value = '0';
+            }
+        } else {
+            $('share-status').textContent = 'Not shared';
+        }
+    }
+    async function busy(btn, fn) {
+        const html = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Working…';
+        try { await fn(); } finally { btn.disabled = false; btn.innerHTML = html; render(); }
+    }
+    createBtn.addEventListener('click', () => busy(createBtn, async () => {
+        try {
+            const res = await JC.api(api, { method: 'POST', json: { expires_days: Number($('share-expiry').value) } });
+            const wasShared = state.shared;
+            state = res;
+            JC.toast(wasShared ? 'Expiry updated' : 'Share link created', 'success');
+        } catch (e) { JC.toast(e.message, 'error'); }
+    }));
+    $('share-copy').addEventListener('click', async () => {
+        if (await JC.copyText(state.url)) JC.toast('Link copied to clipboard', 'success');
+        else window.prompt('Copy this link:', state.url);
+    });
+    $('share-remove').addEventListener('click', async () => {
+        const ok = await JC.confirm('The shared files are deleted from S3 and the link stops working. The clip stays here.', { title: 'Remove share link?', confirmLabel: 'Remove', danger: true });
+        if (!ok) return;
+        busy($('share-remove'), async () => {
+            try {
+                const res = await JC.api(api, { method: 'DELETE' });
+                state = { shared: false, url: null, expires: null };
+                JC.toast(res.warning || 'Share link removed', res.warning ? 'info' : 'success');
+            } catch (e) { JC.toast(e.message, 'error'); }
+        });
+    });
+    render();
+})();
+</script>
+{% endif %}
 {% if is_new %}<script>history.replaceState(null, '', location.pathname);</script>{% endif %}
 {% endblock %}

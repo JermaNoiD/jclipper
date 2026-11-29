@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% from '_macros.html' import breadcrumbs, search_box, empty_state, clip_data, format_badge with context %}
+{% from '_macros.html' import breadcrumbs, search_box, empty_state, clip_data, format_badge, share_badge with context %}
 {% block title %}Clips{% endblock %}
 {% block content %}
 <main class="page-wide">
@@ -38,6 +38,7 @@
             </a>
             <div class="flex flex-1 flex-col gap-1 p-3">
                 <a href="{{ url_for('views.clip', name=clip.name) }}" class="line-clamp-2 font-medium hover:underline" title="{{ clip.title }}">{{ clip.title }}</a>
+                <div>{{ share_badge(clip) }}</div>
                 <p class="hint">
                     {% if clip.start is not none %}<span class="font-mono">{{ clip.start | short_ts }}</span> · {% endif %}{% if clip.resolution %}{{ clip.resolution }} · {% endif %}{{ clip.size | filesize }} · <span title="{{ clip.created | datetime }}">{{ clip.created | timeago }}</span>
                 </p>
@@ -78,11 +79,11 @@
     if (clearBtn) {
         clearBtn.addEventListener('click', async () => {
             const n = grid ? grid.children.length : 0;
-            const ok = await JC.confirm('All ' + n + ' clips will be permanently deleted. This cannot be undone.', { title: 'Delete all clips?', confirmLabel: 'Delete all', danger: true });
+            const ok = await JC.confirm('All ' + n + ' clips will be permanently deleted, and any shared links will stop working. This cannot be undone.', { title: 'Delete all clips?', confirmLabel: 'Delete all', danger: true });
             if (!ok) return;
             try {
                 const res = await JC.api('/api/clips/clear', { method: 'POST' });
-                JC.toast('Deleted ' + res.deleted + ' clips', 'success');
+                JC.toast('Deleted ' + res.deleted + ' clips' + (res.warning ? '. ' + res.warning : ''), res.warning ? 'info' : 'success');
             } catch (e) {
                 JC.toast(e.message, 'error');
             }

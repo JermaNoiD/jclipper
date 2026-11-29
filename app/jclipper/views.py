@@ -199,8 +199,11 @@ def clip(name):
     svc = services()
     c = clip_or_404(name)
     source = svc.library.get(c.media_id) if c.media_id else None
+    share = svc.s3.share_info(c) if svc.config.s3_enabled else None
+    share_state = {'shared': bool(share), 'url': (share or {}).get('url'), 'expires': (share or {}).get('expires'),
+                   'page': svc.s3.public}
     return render_template('clip.html', clip=c, source=source, log_text=svc.clips.read_log(c.name),
-                           is_new=request.args.get('new') == '1')
+                           is_new=request.args.get('new') == '1', share_state=share_state)
 
 
 @bp.route('/files/<name>')

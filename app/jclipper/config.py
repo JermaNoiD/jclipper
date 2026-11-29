@@ -50,6 +50,8 @@ class Config:
     s3_key: str = ''
     s3_secret: str = ''
     s3_link_format: str = 'presigned'
+    s3_public_url: str = ''
+    share_expiry_days: float = 0
 
     ffmpeg_log: bool = False
     scan_log: bool = False
@@ -89,6 +91,8 @@ class Config:
             s3_key=os.getenv('S3_KEY', ''),
             s3_secret=os.getenv('S3_SECRET', ''),
             s3_link_format=os.getenv('S3_LINK_FORMAT', 'presigned').strip().lower() or 'presigned',
+            s3_public_url=os.getenv('S3_PUBLIC_URL', '').strip(),
+            share_expiry_days=max(0, _int('SHARE_EXPIRY_DAYS', 0)),
             ffmpeg_log=_bool('FFMPEG_LOG_ENABLED', False),
             scan_log=_bool('STARTUP_SCAN_LOG_ENABLED', False),
         )

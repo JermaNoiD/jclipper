@@ -28,7 +28,7 @@ Using Docker Compose:
 
 All configuration lives in `.env` (loaded via `env_file`). Key values:
 - `MOVIES_DIR`, `TV_SHOWS_DIRS`, `OUTPUT_DIR`: paths inside the container. Map your host dirs to these in the compose `volumes`.
-- `S3_*`: enable S3 links (leave blank to disable). `S3_LINK_FORMAT` is `basic` or `presigned` (use `presigned` for S3-compatible stores without anonymous read access, e.g. Garage).
+- `S3_*`: enable share links (leave blank to disable). `S3_LINK_FORMAT=basic` (public bucket) gives rich share pages; `presigned` works with private buckets but only shares the file and expires within 7 days. `SHARE_EXPIRY_DAYS` sets the default link expiry (0 = never); `S3_PUBLIC_URL` overrides the public base URL.
 - `EXCLUDED_FOLDERS`: comma-separated folder names to skip when scanning (e.g. `@eaDir` on Synology).
 - `MAX_CONCURRENT_JOBS`, `MAX_CLIP_SECONDS`, `GIF_FPS`: encoding limits and GIF frame rate.
 - `FFMPEG_LOG_ENABLED`, `STARTUP_SCAN_LOG_ENABLED`: extra console logging.
@@ -52,7 +52,20 @@ Search for a quote (Enter / Shift+Enter cycles through matches), click the first
 **Create clip** shows real progress with an ETA. You can cancel, reload, or leave the page: the clip still finishes and shows up under **Clips**.
 
 ### 4. Clips
-Each clip has its own page with a player, details, **Download**, **Share** (native share sheet on phones), **Copy link** (S3), **Edit as new clip**, and **Delete**. The **Clips** page lists everything newest first with thumbnails, search and format filters.
+Each clip has its own page with a player, details, **Download**, **Share** (native share sheet on phones), **Edit as new clip**, and **Delete**. The **Clips** page lists everything newest first with thumbnails, search and format filters.
+
+### 5. Share links (S3)
+The **Share link** panel on a clip page uploads the clip to its own folder in the bucket:
+
+```
+<bucket>/<clip>/clip.mp4   the clip (or .gif / .mp3 / .wav)
+<bucket>/<clip>/clip.jpg   preview image
+<bucket>/<clip>/clip.html  the link you share
+```
+
+`clip.html` carries the Open Graph tags that Discord, Messenger and Apple Messages use for link previews. Its look and buttons (Download, Copy link, Share, expiry note) come from shared files in `<bucket>/_share/` (`share.css`, `share.html`, `share.js`). JClipper keeps those in sync with `app/static/share/`, so edit them there and redeploy to restyle every share page. If they're missing, a share page simply shows the clip.
+
+Links can expire (never, 1 day ... 1 year; default `SHARE_EXPIRY_DAYS`). Expired shares are removed from the bucket automatically. **Remove link**, deleting a clip and **Delete all** also delete its files from S3 (including uploads from older versions); if S3 is unreachable the deletion is retried later.
 
 Clip metadata, logs and thumbnails live in a hidden `.jclipper` folder inside `OUTPUT_DIR`. Clips made by older versions are still listed.
 

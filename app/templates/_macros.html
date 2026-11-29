@@ -33,7 +33,15 @@
 {%- endmacro %}
 
 {% macro clip_data(clip) -%}
-{{ {'name': clip.name, 'title': clip.title, 'mime': clip.mime, 'fileUrl': url_for('views.clip_file', name=clip.name), 's3': s3_enabled} | tojson | forceescape }}
+{{ {'name': clip.name, 'title': clip.title, 'mime': clip.mime, 'fileUrl': url_for('views.clip_file', name=clip.name), 's3': s3_enabled,
+    'shared': s3_enabled and ((clip.s3 or {}).get('prefix') or (clip.s3 or {}).get('key')) and True or False} | tojson | forceescape }}
+{%- endmacro %}
+
+{% macro share_badge(clip) -%}
+{% set info = clip.s3 or {} %}
+{% if s3_enabled and info.get('prefix') %}
+<span class="badge badge-green" title="{{ 'Shared link expires ' ~ (info.expires | datetime) if info.expires else 'Shared link never expires' }}"><i class="fas fa-link"></i> {{ 'Shared' if not info.expires else 'Expires ' ~ (info.expires | timeuntil) }}</span>
+{% endif %}
 {%- endmacro %}
 
 {% macro format_badge(fmt) -%}

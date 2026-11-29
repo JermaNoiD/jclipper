@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+{#- Per-clip share page uploaded to S3 as <clip>/clip.html. Holds only clip-specific data:
+    Open Graph tags (crawlers read raw HTML and never run scripts), the clip details as JSON,
+    and a plain media element. The look and the buttons come from the shared files in
+    <bucket>/_share/ (share.css, share.html, share.js); without them the page just shows the clip. -#}
+{%- set desc_bits = [] -%}
+{%- if clip.start is not none %}{% set _ = desc_bits.append(clip.start | short_ts ~ ' → ' ~ clip.end | short_ts) %}{% endif -%}
+{%- if clip.duration %}{% set _ = desc_bits.append(clip.duration | duration) %}{% endif -%}
+{%- set _ = desc_bits.append(clip.format | upper) -%}
+{%- set description = desc_bits | join(' · ') -%}
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{ clip.title }}</title>
+<meta name="description" content="{{ description }}">
+<meta name="robots" content="noindex">
+<meta property="og:site_name" content="JClipper">
+<meta property="og:title" content="{{ clip.title }}">
+<meta property="og:description" content="{{ description }}">
+<meta property="og:url" content="{{ page_url }}">
+{%- if clip.is_gif %}
+<meta property="og:type" content="website">
+<meta property="og:image" content="{{ media_url }}">
+<meta property="og:image:type" content="image/gif">
+{%- if width %}
+<meta property="og:image:width" content="{{ width }}">
+<meta property="og:image:height" content="{{ height }}">
+{%- endif %}
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="{{ media_url }}">
+{%- elif clip.is_audio %}
+<meta property="og:type" content="music.song">
+<meta property="og:audio" content="{{ media_url }}">
+<meta property="og:audio:secure_url" content="{{ media_url }}">
+<meta property="og:audio:type" content="{{ clip.mime }}">
+{%- if poster_url %}
+<meta property="og:image" content="{{ poster_url }}">
+<meta property="og:image:width" content="{{ poster_size[0] }}">
+<meta property="og:image:height" content="{{ poster_size[1] }}">
+<meta name="twitter:image" content="{{ poster_url }}">
+{%- endif %}
+<meta name="twitter:card" content="summary_large_image">
+{%- else %}
+<meta property="og:type" content="video.other">
+{%- if poster_url %}
+<meta property="og:image" content="{{ poster_url }}">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="{{ poster_size[0] }}">
+<meta property="og:image:height" content="{{ poster_size[1] }}">
+<meta name="twitter:image" content="{{ poster_url }}">
+{%- endif %}
+<meta property="og:video" content="{{ media_url }}">
+<meta property="og:video:url" content="{{ media_url }}">
+<meta property="og:video:secure_url" content="{{ media_url }}">
+<meta property="og:video:type" content="video/mp4">
+{%- if width %}
+<meta property="og:video:width" content="{{ width }}">
+<meta property="og:video:height" content="{{ height }}">
+{%- endif %}
+<meta name="twitter:card" content="player">
+<meta name="twitter:title" content="{{ clip.title }}">
+<meta name="twitter:player" content="{{ page_url }}">
+<meta name="twitter:player:stream" content="{{ media_url }}">
+<meta name="twitter:player:stream:content_type" content="video/mp4">
+{%- if width %}
+<meta name="twitter:player:width" content="{{ width }}">
+<meta name="twitter:player:height" content="{{ height }}">
+{%- endif %}
+{%- endif %}
+<meta name="theme-color" content="#111827">
+<style>
+  /* Fallback when the shared layout is unavailable: just the clip, centred. */
+  html, body { margin: 0; }
+  body.jc-fallback { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #111827; }
+  body.jc-fallback #jc-media { width: 100%; display: flex; flex-direction: column; align-items: center; }
+  body.jc-fallback video, body.jc-fallback img { display: block; max-width: 100%; max-height: 100vh; }
+  body.jc-fallback audio { width: 90%; max-width: 32rem; margin: 1rem; }
+</style>
+<link rel="stylesheet" href="{{ assets_url }}/share.css">
+</head>
+<body class="jc-fallback">
+<div id="jc-media">
+{%- if clip.is_gif %}
+  <img src="{{ media_file }}" alt="{{ clip.title }}">
+{%- elif clip.is_audio %}
+  {%- if poster_url %}<img src="clip.jpg" alt="">{% endif %}
+  <audio src="{{ media_file }}" controls preload="metadata"></audio>
+{%- else %}
+  <video src="{{ media_file }}" controls playsinline preload="metadata"{% if poster_url %} poster="clip.jpg"{% endif %}></video>
+{%- endif %}
+</div>
+<script id="jc-clip" type="application/json">{{ {
+    'title': clip.title,
+    'url': page_url,
+    'file': media_file,
+    'downloadName': download_name,
+    'kind': 'audio' if clip.is_audio else 'gif' if clip.is_gif else 'video',
+    'format': clip.format,
+    'range': (clip.start | short_ts) ~ ' → ' ~ (clip.end | short_ts) if clip.start is not none else '',
+    'duration': clip.duration | duration if clip.duration else '',
+    'resolution': clip.resolution if (clip.resolution and not clip.is_audio) else '',
+    'size': clip.size | filesize,
+    'expires': (expires * 1000) | round | int if expires else none,
+} | tojson }}</script>
+<script src="{{ assets_url }}/share.js" defer></script>
+</body>
+</html>

@@ -221,13 +221,13 @@ def test_share_link_without_s3(client, svc):
     assert r.status_code == 502 and 'not configured' in r.get_json()['error']
 
 
-def test_s3_object_key_keeps_variants_apart():
-    from jclipper.clips import Clip
-    from jclipper.s3 import S3Uploader
-    a = Clip('T_(1)_00-00-01.000_to_00-00-02.000_640x360.mp4', '', 'mp4', 1, 0, 'T (1)', 1, 2, '640x360')
-    b = Clip('T_(1)_00-00-01.000_to_00-00-02.000_640x360_2.mp4', '', 'mp4', 1, 0, 'T (1)', 1, 2, '640x360')
-    assert S3Uploader.object_key(a) == 'T_1/video_00-00-01.000_to_00-00-02.000_640x360.mp4'
-    assert S3Uploader.object_key(a) != S3Uploader.object_key(b)
+def test_legacy_s3_key_matches_old_layout():
+    from jclipper.s3 import legacy_object_key, share_prefix
+    a = 'T_(1)_00-00-01.000_to_00-00-02.000_640x360.mp4'
+    b = 'T_(1)_00-00-01.000_to_00-00-02.000_640x360_2.mp4'
+    assert legacy_object_key(a, 'mp4') == 'T_1/video_00-00-01.000_to_00-00-02.000_640x360.mp4'
+    assert legacy_object_key(a, 'mp4') != legacy_object_key(b, 'mp4')
+    assert share_prefix(a) == 'T_1_00-00-01.000_to_00-00-02.000_640x360'
 
 
 def test_preview_render_for_mkv(client, svc):
