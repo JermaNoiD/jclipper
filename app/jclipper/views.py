@@ -57,10 +57,24 @@ def breadcrumbs_for(m) -> list[tuple[str, str | None]]:
 def home():
     svc = services()
     lib = svc.library
-    recent = svc.clips.list()[:6]
+    clips = svc.clips.list()
+    # Titles you clipped from most recently ("jump back in"), newest first, one entry per video.
+    recent_media, seen = [], {}
+    for c in clips:
+        if not c.media_id:
+            continue
+        if c.media_id in seen:
+            seen[c.media_id]['count'] += 1
+            continue
+        m = lib.get(c.media_id)
+        if m and len(recent_media) < 8:
+            seen[c.media_id] = {'media': m, 'count': 1, 'last': c.created,
+                                'label': lib.episode_label(m) if m.kind == 'episode' else m.bare_title,
+                                'group': (lib.show(m.show_id).name if m.kind == 'episode' and lib.show(m.show_id) else '')}
+            recent_media.append(seen[c.media_id])
     return render_template('home.html', movie_count=len(lib.movies), show_count=len(lib.shows),
-                           episode_count=sum(s.episode_count for s in lib.shows), recent=recent,
-                           scanned_at=lib.scanned_at)
+                           episode_count=sum(s.episode_count for s in lib.shows), recent=clips[:6],
+                           recent_media=recent_media, scanned_at=lib.scanned_at)
 
 
 @bp.route('/movies')
@@ -69,6 +83,13 @@ def movies():
     groups = sorted({m.group for m in lib.movies if m.group})
     years = sorted({m.year for m in lib.movies if m.year}, reverse=True)
     return render_template('movies.html', movies=lib.movies, groups=groups, years=years)
+
+
+@bp.route('/search')
+def search():
+    kind = request.args.get('kind', 'movies')
+    return render_template('search.html', kind=kind if kind in ('movies', 'tv') else 'movies',
+                           query=request.args.get('q', ''))
 
 
 @bp.route('/tv')

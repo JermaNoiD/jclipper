@@ -79,6 +79,34 @@ def library_subtitles():
     return jsonify(probing=subs.probing, checked=subs.probe_done, total=subs.probe_total, states=states)
 
 
+# ----- quote search ------------------------------------------------------------------
+
+def _search_label(lib, m) -> dict:
+    if m.kind == 'episode':
+        show = lib.show(m.show_id)
+        return {'title': lib.episode_label(m), 'group': show.name if show else '', 'year': None}
+    return {'title': m.bare_title, 'group': m.group, 'year': m.year}
+
+
+@bp.get('/search')
+def search_quotes():
+    """Quote search across all movies (?kind=movies) or all TV episodes (?kind=tv)."""
+    svc = services()
+    kind = request.args.get('kind', 'movies')
+    if kind not in ('movies', 'tv'):
+        raise ApiError('kind must be movies or tv')
+    q = (request.args.get('q') or '').strip()
+    if len(q) > 300:
+        raise ApiError('That quote is too long.')
+    results = []
+    for hit in svc.search.search(kind, q) if q else []:
+        m = svc.library.get(hit['media_id'])
+        if not m:
+            continue  # removed since it was indexed
+        results.append(dict(hit, **_search_label(svc.library, m), id=m.id, show_id=m.show_id))
+    return jsonify(query=q, kind=kind, results=results, index=svc.search.status(kind))
+
+
 # ----- subtitles (embedded tracks / Bazarr) --------------------------------------
 
 def _subtitle_status(svc, m) -> dict:

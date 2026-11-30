@@ -132,7 +132,10 @@ class SubtitleService:
                 log.warning('Subtitle probe failed for %s: %s', media.path, e)
                 tracks = []
             self._remember(media, tracks)
+        had = media.srt
         self._apply(media, tracks)
+        if media.srt and media.srt != had:
+            self.library.subtitles_changed(media)  # an earlier extraction is usable again
         return media.sub_state
 
     def _remember(self, media, tracks: list[ff.SubtitleTrack]) -> None:
@@ -281,6 +284,7 @@ class SubtitleService:
             os.remove(dest)
             raise ff.FFmpegError('The embedded subtitle track has no readable lines.')
         log.info('Extracted subtitles for %s (track %s) in %.0fs', media.title, media.track['index'], time.time() - t0)
+        self.library.subtitles_changed(media)
 
     # ----- reporting -------------------------------------------------------------------
 

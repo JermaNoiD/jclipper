@@ -5,8 +5,11 @@
 <main class="page">
     {{ breadcrumbs([], 'TV Shows') }}
     <div class="mb-4 flex flex-wrap items-end justify-between gap-2">
-        <h1 class="page-title">TV Shows</h1>
-        <span id="show-count" class="page-subtitle"></span>
+        <div>
+            <h1 class="page-title">TV Shows</h1>
+            <span id="show-count" class="page-subtitle"></span>
+        </div>
+        <a href="{{ url_for('views.search', kind='tv') }}" class="btn btn-secondary"><i class="fas fa-quote-left"></i> Search quotes in all TV</a>
     </div>
     {{ search_box('Search shows…', '#show-list', counter='#show-count', empty='#show-empty') }}
     <div class="card mt-4 overflow-hidden">

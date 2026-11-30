@@ -20,8 +20,9 @@ from .previews import PreviewManager
 from .s3 import S3Uploader
 from .subtitles import SubtitleService
 from .bazarr import Bazarr
+from .search import SearchIndex
 
-__version__ = '2.3.1'
+__version__ = '2.4.0'
 
 log = logging.getLogger('jclipper')
 
@@ -36,6 +37,7 @@ class Services:
     s3: S3Uploader
     subtitles: SubtitleService
     bazarr: Bazarr
+    search: SearchIndex
     nvenc: bool
 
     def rescan_async(self) -> bool:
@@ -63,9 +65,33 @@ def _configure_logging() -> None:
     root.propagate = False
 
 
+def _check_writable(config: Config) -> None:
+    """Log a clear, fixable error if the container user can't write the output folder."""
+    uid, gid = os.getuid(), os.getgid()
+    bad = []
+    for top in (config.output_dir, config.meta_dir):
+        if not os.path.isdir(top):
+            continue
+        for dirpath, dirnames, filenames in os.walk(top):
+            if not os.access(dirpath, os.W_OK | os.X_OK):
+                bad.append(dirpath)
+            if top == config.output_dir:
+                dirnames.clear()  # top level only; .jclipper is walked fully
+            bad += [os.path.join(dirpath, f) for f in filenames if not os.access(os.path.join(dirpath, f), os.W_OK)]
+            if len(bad) > 50:
+                break
+    if bad:
+        log.error('JClipper runs as uid %d gid %d but can\'t write %d path(s) under %s (e.g. %s). Clips, metadata '
+                  'and extracted subtitles will fail to save. Fix the owner once on the host, e.g. '
+                  '`chown -R %d:%d <output folder>`, or set `user:` in docker-compose to the folder\'s owner.',
+                  uid, gid, len(bad), config.output_dir, bad[0], uid, gid)
+
+
 def create_app(config: Config | None = None, scan: bool = True) -> Flask:
     _configure_logging()
     config = config or Config.from_env()
+    if scan:
+        _check_writable(config)
     app = Flask(__name__, template_folder='../templates', static_folder='../static')
     app.secret_key = config.secret_key
     app.config['JSON_SORT_KEYS'] = False
@@ -84,6 +110,7 @@ def create_app(config: Config | None = None, scan: bool = True) -> Flask:
         s3=S3Uploader(config, clips),
         subtitles=subtitles,
         bazarr=Bazarr(config, library, subtitles),
+        search=SearchIndex(config, library),  # also hooks into scans and subtitle changes
         nvenc=nvenc,
     )
     app.extensions['jclipper'] = svc

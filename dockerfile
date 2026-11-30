@@ -34,7 +34,15 @@ COPY --from=assets /build/app/static/dist ./static/dist
 
 ENV MOVIES_DIR=/movies \
     TEMP_DIR=/tmp/jclipper \
-    VIDEO_EXTENSIONS=mp4,mkv,avi,mov,wmv,flv
+    VIDEO_EXTENSIONS=mp4,mkv,avi,mov,wmv,flv \
+    HOME=/tmp \
+    XDG_CACHE_HOME=/tmp/.cache
+
+# Run unprivileged. Default 1000:1000; override with `user:` in compose (any uid works:
+# /data is world-writable so a fresh named volume is too, and temp files live in /tmp).
+RUN groupadd -g 1000 jclipper && useradd -u 1000 -g 1000 -M -d /tmp -s /usr/sbin/nologin jclipper \
+    && mkdir -p /data /output && chmod 1777 /data && chown 1000:1000 /output
+USER 1000:1000
 
 EXPOSE 5000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \

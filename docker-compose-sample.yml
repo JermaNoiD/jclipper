@@ -4,10 +4,20 @@ services:
     env_file:
       - .env
     image: jermanoid/jclipper:latest
+    # Runs unprivileged (1000:1000 by default). Set this to the owner of your output folder
+    # (`ls -ln`), e.g. your NAS user, so JClipper can write there and files keep that owner.
+    user: "1000:1000"
     ports:
       - "5000:5000"
     restart: unless-stopped
     volumes:
       - /path/to/movies:/movies:ro  #Movies directory
       - /path/to/tv_shows:/tv:ro    #TV shows directory (Show/Season/episode structure)
-      - /path/to/output_clips:/output #Output directory
+      - /path/to/output_clips:/output #Output directory (clips + metadata; a NAS share is fine)
+      # Local app data: the quote-search index (an SQLite database). It must be on the Docker
+      # host's own disk, not an NFS/SMB share, and every JClipper container needs its own. A named
+      # volume (below) is always local; a host path works too if it's on a local disk.
+      - jclipper-data:/data
+
+volumes:
+  jclipper-data:

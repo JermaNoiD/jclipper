@@ -88,6 +88,7 @@ def config(media_root, tmp_path):
         movies_dir=str(media_root / 'movies'),
         tv_dirs=[str(media_root / 'tv')],
         output_dir=str(tmp_path / 'output'),
+        data_dir=str(tmp_path / 'data'),
         temp_dir=str(tmp_path / 'temp'),
         preview_cache_dir=str(tmp_path / 'previews'),
         excluded_folders=frozenset({'@eadir'}),

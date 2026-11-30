@@ -18,7 +18,12 @@ Using Docker Compose:
    ```bash
    cp docker-compose-sample.yml docker-compose.yml
    ```
-   Point the `volumes` at your host directories.
+   Point the `volumes` at your host directories:
+   - `/movies`, `/tv`: your library, read-only.
+   - `/output`: finished clips and their metadata. A NAS share is fine.
+   - `/data`: local app data, currently the quote-search index (an SQLite database). It must be on the Docker host's own disk, **not** an NFS/SMB share (SQLite isn't safe on network filesystems), and each JClipper container needs its own (for example a test instance next to production). The sample uses a named Docker volume, which is always local; keep that even if your compose file lives on a NAS. If `/data` isn't mounted, the index is kept inside the container and rebuilt after every redeploy.
+
+   JClipper runs as an unprivileged user, not root. Set `user:` in the compose file to the owner of your output folder (`ls -ln /path/to/output_clips`; for a NAS share, your NAS user and group, e.g. `1024:100` on Synology). The library only needs to be readable by that user. If the output folder or its `.jclipper` metadata was created by an older version running as root, hand it over once: `sudo chown -R 1024:100 /path/to/output_clips`. The log says so at startup if anything there isn't writable.
 
 3. Start the container:
    ```bash
@@ -27,7 +32,7 @@ Using Docker Compose:
    The app will be accessible at `http://[server IP]:5000`.
 
 All configuration lives in `.env` (loaded via `env_file`). Key values:
-- `MOVIES_DIR`, `TV_SHOWS_DIRS`, `OUTPUT_DIR`: paths inside the container. Map your host dirs to these in the compose `volumes`.
+- `MOVIES_DIR`, `TV_SHOWS_DIRS`, `OUTPUT_DIR`, `DATA_DIR`: paths inside the container. Map your host dirs to these in the compose `volumes`.
 - `S3_*`: enable share links (leave blank to disable). `S3_LINK_FORMAT=basic` (public bucket) gives rich share pages; `presigned` works with private buckets but only shares the file and expires within 7 days. `SHARE_EXPIRY_DAYS` sets the default link expiry (0 = never); `S3_PUBLIC_URL` overrides the public base URL.
 - `BAZARR_URL`, `BAZARR_API_KEY`, `BAZARR_PROVIDER`, `BAZARR_PATH_MAP`: optional Bazarr connection for fetching missing subtitles (see below).
 - `EXCLUDED_FOLDERS`: comma-separated folder names to skip when scanning (e.g. `@eaDir` on Synology).
@@ -36,7 +41,12 @@ All configuration lives in `.env` (loaded via `env_file`). Key values:
 
 ## Usage
 
-### 1. Pick a movie or episode
+### 1. Find a quote, or pick a movie or episode
+**Search** (in the menu, on the home page, and on the Movies and TV Shows pages) finds a line across your whole library: all movies, or all TV episodes. You don't need the exact wording: typos, contractions (`youre`, `you're`, `you are`) and missing words still match, and a quote split over two subtitle lines is found too. Results are grouped by title with timestamps; pick a line to open it already selected, or **Clip** to go straight to the editor. The home page also lists the titles you clipped from recently (**Jump back in**).
+
+The search index is built in the background after each scan; the first build reads every subtitle file (a few minutes for a large library), later scans only read new or changed ones. Videos whose subtitles are only embedded in the file become searchable once they've been opened once (or extracted with **Read them now**). Subtitles fetched through Bazarr are picked up automatically.
+
+#### Browsing
 Choose **Movies** or **TV Shows** (Show → Season → Episode). The library is scanned at startup; use **Rescan library** on the home page after adding media.
 
 The Movies page filters by library folder, **year** (single years or whole decades), and **subtitle availability**, and sorts by title or year. Season pages filter by subtitle availability too. Filters are remembered.
@@ -89,7 +99,7 @@ It also shows bucket usage, deletions waiting to be retried, and the state of th
 Clip metadata, logs and thumbnails live in a hidden `.jclipper` folder inside `OUTPUT_DIR`. Clips made by older versions are still listed.
 
 ## Development
-- App code: `app/jclipper/` (Flask app factory, library scanner, FFmpeg jobs, previews, S3 shares and bucket inventory), templates in `app/templates/`, JS in `app/static/js/`.
+- App code: `app/jclipper/` (Flask app factory, library scanner, quote-search index, FFmpeg jobs, previews, S3 shares and bucket inventory), templates in `app/templates/`, JS in `app/static/js/`.
 - CSS is Tailwind, built into `app/static/dist/` (along with self-hosted Font Awesome) during the Docker build. For local work: `npm install && npm run build` (or `npm run watch`).
 - Tests (need `ffmpeg` on PATH): `pip install -r requirements-dev.txt && pytest`.
 

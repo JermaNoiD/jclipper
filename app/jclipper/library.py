@@ -119,6 +119,7 @@ class Library:
         self.scanned_at: float = 0.0
         self.scanning = False
         self.on_scanned: list = []  # callbacks(library) run after every scan
+        self.on_subtitles_changed: list = []  # callbacks(media) when a video gains/changes subtitles
 
     # ----- scanning -----------------------------------------------------
 
@@ -194,7 +195,10 @@ class Library:
         found = self.find_srt(media.filename, srts, folder,
                               single_video=media.kind == 'movie' and len(videos) == 1)
         if found:
+            changed = found != media.srt
             media.srt, media.sub_state = found, 'external'
+            if changed:
+                self.subtitles_changed(media)
         return bool(found)
 
     def _scan_movies(self) -> list[Media]:
@@ -304,22 +308,36 @@ class Library:
             cached = self._cue_cache.get(key)
         if cached is not None:
             return cached
-        try:
-            subs = srt.parse(read_text(media.srt), ignore_errors=True)
-            cues = []
-            for sub in subs:
-                text = clean_cue_text(sub.content)
-                if text and sub.end > sub.start:
-                    cues.append(Cue(sub.start.total_seconds(), sub.end.total_seconds(), text))
-            cues.sort(key=lambda c: c.start)
-        except Exception as e:  # malformed file: show an error instead of a 500
-            log.error('Failed to parse subtitles %s: %s', media.srt, e)
-            cues = []
+        cues = parse_cues(media.srt)
         with self._lock:
             if len(self._cue_cache) > 3000:
                 self._cue_cache.clear()
             self._cue_cache[key] = cues
         return cues
+
+    def subtitles_changed(self, media: Media) -> None:
+        """Tell listeners (the search index) that a video's subtitle file appeared or changed."""
+        for callback in self.on_subtitles_changed:
+            try:
+                callback(media)
+            except Exception:
+                log.exception('Subtitle-change hook failed')
+
+
+def parse_cues(path: str) -> list[Cue]:
+    """Clean, sorted cues from an .srt file ([] if it can't be read)."""
+    try:
+        subs = srt.parse(read_text(path), ignore_errors=True)
+        cues = []
+        for sub in subs:
+            text = clean_cue_text(sub.content)
+            if text and sub.end > sub.start:
+                cues.append(Cue(sub.start.total_seconds(), sub.end.total_seconds(), text))
+        cues.sort(key=lambda c: c.start)
+        return cues
+    except Exception as e:  # malformed file: show an error instead of a 500
+        log.error('Failed to parse subtitles %s: %s', path, e)
+        return []
 
 
 def _natural_key(s: str):

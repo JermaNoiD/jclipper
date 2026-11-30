@@ -20,6 +20,43 @@
         </a>
     </div>
 
+    <form action="{{ url_for('views.search') }}" method="get" class="card card-body mt-4">
+        <label for="home-q" class="mb-2 block text-sm font-semibold">Find a quote</label>
+        <div class="flex flex-col gap-2 sm:flex-row">
+            <div class="relative flex-1">
+                <i class="fas fa-quote-left pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400"></i>
+                <input type="search" id="home-q" name="q" class="search" placeholder="A line you remember…" autocomplete="off" required>
+            </div>
+            <div class="flex gap-2">
+                <button type="submit" name="kind" value="movies" class="btn btn-primary flex-1 sm:flex-none"><i class="fas fa-film"></i> Movies</button>
+                <button type="submit" name="kind" value="tv" class="btn btn-secondary flex-1 sm:flex-none"><i class="fas fa-tv"></i> TV</button>
+            </div>
+        </div>
+    </form>
+
+    {% if recent_media %}
+    <section class="mt-8">
+        <div class="mb-3"><h2 class="text-lg font-semibold">Jump back in</h2><p class="page-subtitle">Titles you clipped from recently</p></div>
+        <div class="card overflow-hidden">
+            <ul class="list sm:grid sm:grid-cols-2 sm:divide-y-0">
+                {% for r in recent_media %}
+                <li class="sm:border-b sm:border-gray-100 sm:dark:border-gray-700">
+                    <a href="{{ url_for('views.subtitles', media_id=r.media.id) }}" class="list-row">
+                        <i class="fas {{ 'fa-tv' if r.media.kind == 'episode' else 'fa-film' }} text-gray-400"></i>
+                        <span class="min-w-0 flex-1">
+                            {% if r.group %}<span class="hint block truncate">{{ r.group }}</span>{% endif %}
+                            <span class="block truncate font-medium">{{ r.label }}</span>
+                        </span>
+                        <span class="hint shrink-0 text-right">{{ r.count }} clip{{ 's' if r.count != 1 }}<span class="block">{{ r.last | timeago }}</span></span>
+                        <i class="fas fa-chevron-right text-xs text-gray-400"></i>
+                    </a>
+                </li>
+                {% endfor %}
+            </ul>
+        </div>
+    </section>
+    {% endif %}
+
     <section class="mt-8">
         <div class="mb-3 flex items-center justify-between">
             <h2 class="text-lg font-semibold">Recent clips</h2>

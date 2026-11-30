@@ -39,6 +39,7 @@ class Config:
     movies_dir: str = '/movies'
     tv_dirs: list[str] = field(default_factory=lambda: ['/tv'])
     output_dir: str = '/output'
+    data_dir: str = '/data'  # local app data (search index); should be local disk, one per container
     temp_dir: str = '/tmp/jclipper'
     preview_cache_dir: str = '/tmp/jclipper-previews'
     default_language: str = 'en'
@@ -92,6 +93,7 @@ class Config:
             movies_dir=os.path.abspath(os.getenv('MOVIES_DIR', '/movies')),
             tv_dirs=[os.path.abspath(p) for p in _list(tv_raw)],
             output_dir=os.path.abspath(os.getenv('OUTPUT_DIR', '/output')),
+            data_dir=os.path.abspath(os.getenv('DATA_DIR', '/data')),
             temp_dir=os.path.abspath(temp_dir),
             preview_cache_dir=os.path.abspath(os.getenv('PREVIEW_CACHE_DIR') or os.path.join(temp_dir + '-previews')),
             default_language=(os.getenv('DEFAULT_LANGUAGE', 'en').strip() or 'en').lower(),

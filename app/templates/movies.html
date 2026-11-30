@@ -9,6 +9,7 @@
             <h1 class="page-title">Movies</h1>
             <p class="page-subtitle" id="movie-summary">{{ movies | length }} movies</p>
         </div>
+        <a href="{{ url_for('views.search', kind='movies') }}" class="btn btn-secondary"><i class="fas fa-quote-left"></i> Search quotes in all movies</a>
     </div>
 
     {% if movies %}

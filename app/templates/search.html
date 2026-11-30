@@ -1,0 +1,126 @@
+{% extends 'base.html' %}
+{% from '_macros.html' import breadcrumbs, empty_state %}
+{% block title %}Search quotes{% endblock %}
+{% block content %}
+<main class="page">
+    {{ breadcrumbs([], 'Search') }}
+    <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div>
+            <h1 class="page-title">Search quotes</h1>
+            <p class="page-subtitle">Find a line in every {{ 'movie' if kind == 'movies' else 'TV episode' }}. Close enough is fine: typos, contractions and missing words still match.</p>
+        </div>
+        <div class="seg" role="tablist" aria-label="Library">
+            <a href="{{ url_for('views.search', kind='movies', q=query or None) }}" class="seg-btn" role="tab" aria-pressed="{{ 'true' if kind == 'movies' else 'false' }}" data-kind="movies"><i class="fas fa-film mr-1.5"></i>Movies</a>
+            <a href="{{ url_for('views.search', kind='tv', q=query or None) }}" class="seg-btn" role="tab" aria-pressed="{{ 'true' if kind == 'tv' else 'false' }}" data-kind="tv"><i class="fas fa-tv mr-1.5"></i>TV</a>
+        </div>
+    </div>
+
+    <div class="relative">
+        <i class="fas fa-quote-left pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400"></i>
+        <input type="search" id="q" class="search py-3 text-base" value="{{ query }}" placeholder="{{ 'I\'ll be back' if kind == 'movies' else 'How you doin\'' }}…"
+               autocomplete="off" spellcheck="false" autofocus data-search aria-label="Quote">
+    </div>
+    <div class="mt-2 flex min-h-[1.25rem] flex-wrap items-center gap-x-3 gap-y-1">
+        <span id="summary" class="hint"></span>
+        <span id="index-status" class="hint hidden items-center gap-2"><i class="fas fa-spinner fa-spin"></i><span data-text></span></span>
+    </div>
+
+    <div id="results" class="mt-4 space-y-3"></div>
+    <div id="state-empty" class="card hidden">{{ empty_state('fa-magnifying-glass', 'No lines match', 'Try fewer words, or the part of the quote you remember best.') }}</div>
+    <div id="state-start" class="card">{{ empty_state('fa-quote-left', 'Type a line you remember', 'Results show the matching line with its timestamp. Pick one to open it with the line selected, or go straight to the clip editor.') }}</div>
+    <p id="not-searchable" class="hint mt-3 hidden"></p>
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+    const kind = {{ kind | tojson }};
+    const noun = kind === 'movies' ? ['movie', 'movies'] : ['episode', 'episodes'];
+    const $ = (id) => document.getElementById(id);
+    const input = $('q');
+    const esc = JC.escapeHtml;
+    let seq = 0;
+
+    const norm = (s) => s.toLowerCase().replace(/[\u2018\u2019']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    function highlight(text, terms) {
+        if (!terms.length) return esc(text);
+        // Highlight whole words whose normalised form is one of the query's words (or a close prefix).
+        return text.split(/(\s+)/).map((w) => {
+            const n = norm(w);
+            const hit = n && terms.some((t) => n === t || (t.length >= 4 && (n.startsWith(t.slice(0, -1)) || t.startsWith(n) && n.length >= 4)));
+            return hit ? '<mark class="mark">' + esc(w) + '</mark>' : esc(w);
+        }).join('');
+    }
+    const plural = (n, w) => n.toLocaleString() + ' ' + (n === 1 ? w[0] : w[1]);
+
+    function render(data) {
+        const box = $('results');
+        const q = data.query;
+        $('state-start').classList.toggle('hidden', !!q);
+        $('state-empty').classList.toggle('hidden', !q || data.results.length > 0);
+        const terms = [...new Set(norm(q).split(' ').filter((t) => t.length > 1))];
+        const groups = new Map();
+        data.results.forEach((r) => {
+            if (!groups.has(r.id)) groups.set(r.id, { r, hits: [] });
+            groups.get(r.id).hits.push(r);
+        });
+        $('summary').textContent = q && data.results.length
+            ? plural(data.results.length, ['match', 'matches']) + ' in ' + plural(groups.size, noun) : '';
+        box.innerHTML = [...groups.values()].map(({ r, hits }) => {
+            const base = '/media/' + encodeURIComponent(r.id);
+            const head = kind === 'movies'
+                ? '<span class="font-semibold">' + esc(r.title) + '</span>' + (r.year ? ' <span class="hint">' + r.year + '</span>' : '')
+                : '<span class="hint block">' + esc(r.group) + '</span><span class="font-semibold">' + esc(r.title) + '</span>';
+            const rows = hits.map((h) => {
+                const s = JC.formatTime(h.start), e = JC.formatTime(h.end);
+                const qs = '?q=' + encodeURIComponent(q) + '&start=' + encodeURIComponent(s) + '&end=' + encodeURIComponent(e);
+                return '<li class="relative flex items-start gap-3 px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-gray-700/40">' +
+                    '<span class="cue-time pt-0.5">' + esc(JC.formatTime(h.start, false)) + '</span>' +
+                    '<a href="' + base + qs + '" class="min-w-0 flex-1 whitespace-pre-line text-gray-800 after:absolute after:inset-0 dark:text-gray-100">' + highlight(h.text, terms) + '</a>' +
+                    '<a href="' + base + '/clip?start=' + encodeURIComponent(s) + '&end=' + encodeURIComponent(e) + '" class="btn btn-ghost btn-sm relative z-10 shrink-0" title="Open in the clip editor"><i class="fas fa-scissors"></i><span class="hidden sm:inline"> Clip</span></a>' +
+                '</li>';
+            }).join('');
+            return '<section class="card overflow-hidden"><a href="' + base + '?q=' + encodeURIComponent(q) + '" class="flex items-center gap-2 border-b border-gray-100 px-4 py-2.5 hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-700/40">' +
+                '<i class="fas ' + (kind === 'movies' ? 'fa-film' : 'fa-tv') + ' text-gray-400"></i><span class="min-w-0 flex-1 truncate">' + head + '</span>' +
+                '<span class="badge">' + plural(hits.length, ['line', 'lines']) + '</span><i class="fas fa-chevron-right text-xs text-gray-400"></i></a>' +
+                '<ul class="list">' + rows + '</ul></section>';
+        }).join('');
+    }
+
+    function showIndex(ix) {
+        const st = $('index-status');
+        const building = ix.building && ix.total > 0;
+        st.classList.toggle('hidden', !building);
+        st.classList.toggle('inline-flex', building);
+        if (building) st.querySelector('[data-text]').textContent = 'Indexing subtitles: ' + ix.indexed.toLocaleString() + ' of ' + ix.total.toLocaleString() + ' (results may be incomplete)';
+        const ns = $('not-searchable');
+        ns.classList.toggle('hidden', !ix.not_searchable);
+        ns.textContent = ix.not_searchable ? plural(ix.not_searchable, noun) + ' with subtitles embedded in the video file aren\'t searched until they\'ve been opened once.' : '';
+        return building;
+    }
+
+    async function run() {
+        const q = input.value.trim();
+        const my = ++seq;
+        const url = new URL(location.href);
+        if (q) url.searchParams.set('q', q); else url.searchParams.delete('q');
+        history.replaceState(null, '', url);
+        document.querySelectorAll('[data-kind]').forEach((a) => {
+            const u = new URL(a.href);
+            if (q) u.searchParams.set('q', q); else u.searchParams.delete('q');
+            a.href = u;
+        });
+        try {
+            const data = await JC.api('/api/search?kind=' + kind + '&q=' + encodeURIComponent(q));
+            if (my !== seq) return;  // a newer search finished first
+            render(data);
+            if (showIndex(data.index)) setTimeout(() => { if (my === seq) run(); }, 4000);
+        } catch (e) {
+            if (my === seq) JC.toast(e.message, 'error');
+        }
+    }
+    input.addEventListener('input', JC.debounce(run, 250));
+    run();
+})();
+</script>
+{% endblock %}
