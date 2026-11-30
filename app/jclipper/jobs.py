@@ -13,7 +13,8 @@ from datetime import timedelta
 import srt
 
 from . import media as ff
-from .library import Media, read_text
+from .captions import build_ass, needs_ass
+from .library import Media, clean_cue_text, read_text
 from .names import build_clip_basename
 
 log = logging.getLogger('jclipper.jobs')
@@ -152,37 +153,56 @@ class JobManager:
         if opts.format in ff.AUDIO_FORMATS and not info.audio:
             raise ff.FFmpegError('The source has no audio stream.')
 
-        subtitle_file = None
-        if opts.burn_subs and opts.format in ff.VIDEO_FORMATS and media.srt:
-            subtitle_file = os.path.join(work_dir, 'subs.srt')
-            write_shifted_srt(media.srt, opts.sub_offset - job.start, subtitle_file)
-
-        width = height = None
-        if opts.format in ff.VIDEO_FORMATS:
-            width, height = ff.scaled_size(info, opts.scale) if opts.scale < 1.0 else (info.width, info.height)
+        video = opts.format in ff.VIDEO_FORMATS
+        burn = bool(opts.burn_subs and video and media.srt)
+        captions = bool(video and (opts.top_text or opts.bottom_text))
         flags = []
         if opts.silent and opts.format == 'mp4':
             flags.append('silent')
-        if subtitle_file:
+        if burn:
             flags.append('subs')
-        stem = build_clip_basename(media.clip_title, job.start, job.end, width, height, flags)
+        if captions:
+            flags.append('captions')
         tmp_out = os.path.join(work_dir, f'out.{opts.format}')
-        cmd = ff.build_clip_command(media.path, tmp_out, job.start, job.duration, info, opts,
-                                    subtitle_file=subtitle_file, gif_fps=self.config.gif_fps)
+        target = int(opts.target_mb * 1_000_000 * TARGET_MARGIN) if opts.target_mb and video else 0
+        if target:
+            try:
+                opts = plan_for_target(opts, info, job.duration, target, opts.gif_fps or self.config.gif_fps)
+            except ValueError as e:
+                raise ff.FFmpegError(str(e))
 
         def on_progress(p):
             job.progress = p
 
-        proc = ff.FFmpegProcess(cmd, job.duration, on_progress, log_lines=self.config.ffmpeg_log)
-        job._proc = proc
-        if job._cancel:
-            raise ff.Cancelled()
-        try:
-            proc.run()
-        finally:
-            job.log = proc.log_text
-        if not os.path.exists(tmp_out) or os.path.getsize(tmp_out) == 0:
-            raise ff.FFmpegError('FFmpeg finished but produced an empty file.', job.log)
+        attempt = 0
+        while True:
+            attempt += 1
+            width = height = None
+            if video:
+                width, height = ff.scaled_size(info, opts.scale) if opts.scale < 1.0 else (info.width, info.height)
+            subtitle_file = self._text_track(media, job, opts, work_dir, width, height, burn, captions)
+            cmd = ff.build_clip_command(media.path, tmp_out, job.start, job.duration, info, opts,
+                                        subtitle_file=subtitle_file, gif_fps=self.config.gif_fps)
+            proc = ff.FFmpegProcess(cmd, job.duration, on_progress, log_lines=self.config.ffmpeg_log)
+            job._proc = proc
+            if job._cancel:
+                raise ff.Cancelled()
+            try:
+                proc.run()
+            finally:
+                job.log = proc.log_text
+            if not os.path.exists(tmp_out) or os.path.getsize(tmp_out) == 0:
+                raise ff.FFmpegError('FFmpeg finished but produced an empty file.', job.log)
+            size = os.path.getsize(tmp_out)
+            if not target or size <= target:
+                break
+            if attempt >= MAX_SIZE_ATTEMPTS:
+                raise ff.FFmpegError(f'Could not get the clip under {opts.target_mb} MB '
+                                     f'({size / 1e6:.1f} MB after {attempt} tries). Shorten it or pick a bigger limit.')
+            log.info('Job %s: %.1f MB is over the %d MB target, re-encoding smaller', job.id[:8], size / 1e6, opts.target_mb)
+            opts = shrink_for_target(opts, info, job.duration, target, size, self.config.gif_fps)
+            job.progress = 0.0
+        stem = build_clip_basename(media.clip_title, job.start, job.end, width, height, flags)
         if opts.format == 'mp4' and not opts.silent and info.audio:
             out_info = ff.probe(tmp_out)
             if not out_info.audio:
@@ -200,12 +220,99 @@ class JobManager:
             'flags': flags,
             'options': {
                 'scale': opts.scale, 'audio_index': opts.audio_index, 'crf': opts.crf,
-                'preset': opts.preset, 'silent': opts.silent, 'burn_subs': bool(subtitle_file),
+                'preset': opts.preset, 'silent': opts.silent, 'burn_subs': burn,
+                'sub_style': opts.sub_style if burn else None, 'captions': captions,
+                'target_mb': opts.target_mb or None,
             },
         }
         self.clips.add(tmp_out, name, meta, log_text=job.log)
         job.clip_name = name
         job.progress = 1.0
+
+
+    def _text_track(self, media, job, opts, work_dir, width, height, burn, captions) -> str | None:
+        """The subtitle file for the burn-in filter: the plain .srt (classic look) or a styled .ass."""
+        if not burn and not captions:
+            return None
+        srt_file = os.path.join(work_dir, 'subs.srt')
+        if burn:
+            write_shifted_srt(media.srt, opts.sub_offset - job.start, srt_file)
+        if not needs_ass(opts.sub_style, opts.top_text, opts.bottom_text):
+            return srt_file
+        cues = []
+        if burn:
+            cues = [(s.start.total_seconds(), s.end.total_seconds(), clean_cue_text(s.content))
+                    for s in srt.parse(read_text(srt_file), ignore_errors=True)]
+        ass_file = os.path.join(work_dir, 'text.ass')
+        with open(ass_file, 'w', encoding='utf-8') as f:
+            f.write(build_ass(cues, width, height, job.duration, opts.sub_style, opts.sub_position,
+                              opts.top_text, opts.bottom_text))
+        return ass_file
+
+
+# ----- size targets (Discord upload limits) -----------------------------------------------------
+
+TARGET_MARGIN = 0.95  # aim 5% under the limit: container overhead, and Discord counts MB loosely
+MAX_SIZE_ATTEMPTS = 4
+MIN_BPP = 0.045  # below this many bits per pixel per frame H.264 turns to mush: lower the resolution instead
+GIF_BYTES_PER_PIXEL = 0.3
+HEIGHTS = (2160, 1440, 1080, 720, 540, 480, 360, 270, 240)
+
+
+def plan_for_target(opts: ff.ClipOptions, info: ff.MediaInfo, duration: float, target_bytes: int,
+                    default_gif_fps: int = 15) -> ff.ClipOptions:
+    """First-attempt settings to fit `target_bytes`: MP4 bitrate (and resolution), or GIF as chosen."""
+    from dataclasses import replace
+    duration = max(duration, 0.5)
+    if opts.format == 'gif':
+        # Rough GIF size: ~0.25-0.3 bytes per pixel per frame (measured on film, bayer dither). Start a bit under
+        # it; shrink_for_target corrects from the real size if it's still over.
+        w, h = ff.scaled_size(info, opts.scale) if opts.scale < 1.0 else (info.width, info.height)
+        estimate = GIF_BYTES_PER_PIXEL * (w or 0) * (h or 0) * default_gif_fps * duration
+        if estimate > target_bytes:
+            return replace(opts, scale=opts.scale * (target_bytes * 0.85 / estimate) ** 0.5)
+        return opts
+    if opts.format != 'mp4':
+        return opts
+    has_audio = bool(info.audio) and not opts.silent
+    total_kbps = target_bytes * 8 / duration / 1000 * 0.97
+    audio = 0
+    if has_audio:
+        audio = 128 if total_kbps > 600 else 96 if total_kbps > 250 else 64
+    video_kbps = int(total_kbps - audio)
+    if video_kbps < 60:
+        raise ValueError(f'{duration:.0f}s is too long to fit in {opts.target_mb} MB. '
+                         f'Shorten the clip or pick a bigger limit.')
+    fps = info.fps or 24
+    scale = opts.scale
+    w, h = ff.scaled_size(info, scale) if scale < 1.0 else (info.width, info.height)
+    if w and h and video_kbps * 1000 / (w * h * fps) < MIN_BPP:
+        for target_h in HEIGHTS:
+            if target_h >= h:
+                continue
+            tw = target_h * w / h
+            if video_kbps * 1000 / (tw * target_h * fps) >= MIN_BPP or target_h == HEIGHTS[-1]:
+                scale = min(scale, target_h / info.height)
+                break
+    return replace(opts, video_kbps=video_kbps, audio_kbps=audio or opts.audio_kbps, scale=scale)
+
+
+def shrink_for_target(opts: ff.ClipOptions, info: ff.MediaInfo, duration: float, target_bytes: int,
+                      actual_bytes: int, default_gif_fps: int) -> ff.ClipOptions:
+    """Settings for another attempt after a file came out `actual_bytes` (over `target_bytes`)."""
+    from dataclasses import replace
+    ratio = target_bytes / actual_bytes
+    if opts.format == 'mp4':
+        return replace(opts, video_kbps=max(50, int(opts.video_kbps * ratio * 0.92)))
+    # GIF: size scales roughly with pixels x frames. Trim the frame rate a little, the rest from the size.
+    fps = opts.gif_fps or default_gif_fps
+    new_fps = max(8, int(fps * 0.85)) if ratio < 0.8 else fps
+    area = ratio * 0.9 * fps / new_fps
+    scale = opts.scale * max(0.3, min(0.95, area ** 0.5))
+    if info.width and info.width * scale < 120:
+        raise ff.FFmpegError(f'Could not get the GIF under {opts.target_mb} MB without making it tiny. '
+                             'Shorten it, or use MP4.')
+    return replace(opts, scale=scale, gif_fps=new_fps)
 
 
 def write_shifted_srt(src_path: str, shift_sec: float, dest_path: str) -> None:

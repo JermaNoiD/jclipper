@@ -144,6 +144,30 @@ def test_link_endpoint_reuses_share(s3app):
     assert a == b and a.endswith('/clip.html')
 
 
+def test_link_with_expiry_sets_it(s3app):
+    """Board taps set the share's expiry to the chosen lifetime from now (longer or shorter), same link."""
+    app, fake = s3app
+    client, svc = app.test_client(), app.extensions['jclipper']
+    name = make_clip(client, svc, 'mp3')
+    day = 86400
+    r = post(client, f'/api/clips/{name}/link', {'expires_days': 30}).get_json()
+    assert 29.9 * day < r['expires'] - time.time() <= 30 * day
+    url = r['url']
+    stem = svc.clips.get(name).s3['prefix']
+    fake.objects[f'{stem}/clip.mp3']['marker'] = True
+    # Shorter: updated, not just kept.
+    r = post(client, f'/api/clips/{name}/link', {'expires_days': 1}).get_json()
+    assert 0.9 * day < r['expires'] - time.time() <= day and r['url'] == url
+    assert fake.objects[f'{stem}/clip.mp3'].get('marker') is True  # the clip itself isn't uploaded again
+    # Never, then back to 7 days.
+    assert post(client, f'/api/clips/{name}/link', {'expires_days': 0}).get_json()['expires'] is None
+    r = post(client, f'/api/clips/{name}/link', {'expires_days': 7}).get_json()
+    assert 6.9 * day < r['expires'] - time.time() <= 7 * day and r['url'] == url
+    # Without a choice (Copy link on the clip pages) the current expiry stays.
+    assert post(client, f'/api/clips/{name}/link').get_json()['expires'] == r['expires']
+    assert post(client, f'/api/clips/{name}/link', {'expires_days': -3}).status_code == 400
+
+
 def test_unshare_and_delete_remove_objects(s3app):
     app, fake = s3app
     client, svc = app.test_client(), app.extensions['jclipper']

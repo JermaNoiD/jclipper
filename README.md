@@ -33,7 +33,7 @@ Using Docker Compose:
 
 All configuration lives in `.env` (loaded via `env_file`). Key values:
 - `MOVIES_DIR`, `TV_SHOWS_DIRS`, `OUTPUT_DIR`, `DATA_DIR`: paths inside the container. Map your host dirs to these in the compose `volumes`.
-- `S3_*`: enable share links (leave blank to disable). `S3_LINK_FORMAT=basic` (public bucket) gives rich share pages; `presigned` works with private buckets but only shares the file and expires within 7 days. `SHARE_EXPIRY_DAYS` sets the default link expiry (0 = never); `S3_PUBLIC_URL` overrides the public base URL.
+- `S3_*`: enable share links (leave blank to disable). `S3_LINK_FORMAT=basic` (public bucket) gives rich share pages; `presigned` works with private buckets but only shares the file and expires within 7 days. `SHARE_EXPIRY_DAYS` sets the default link expiry (default 7 days; 0 = never); `S3_PUBLIC_URL` overrides the public base URL.
 - `BAZARR_URL`, `BAZARR_API_KEY`, `BAZARR_PROVIDER`, `BAZARR_PATH_MAP`: optional Bazarr connection for fetching missing subtitles (see below).
 - `EXCLUDED_FOLDERS`: comma-separated folder names to skip when scanning (e.g. `@eaDir` on Synology).
 - `MAX_CONCURRENT_JOBS`, `MAX_CLIP_SECONDS`, `GIF_FPS`: encoding limits and GIF frame rate.
@@ -81,11 +81,18 @@ The selection moves with the subtitles (it was picked from their times), and bur
 - The preview shows your range with some context around it. Drag the yellow handles, type exact times, nudge by ±0.1s, or press **I** / **O** to set start/end at the playhead. Subtitle lines are marked on the timeline. Increase **Context** if you need to reach further.
 - **Format**: MP4 (video + audio), GIF (palette-optimised, defaults to ~480px wide), MP3 or WAV (audio only).
 - **Size**, **Audio track** (multi-audio files), **Silent**, **Burn in subtitles**, and **Advanced** quality/speed settings for MP4. Your choices are remembered.
+- **Subtitle style** (when burning in): *Classic* (as before), *Clean* (bold), *Boxed* (white on a dark box) or *Meme* (big white Impact-style capitals with a black outline), at the bottom or top.
+- **Captions**: your own top and/or bottom text in meme style, over the whole clip. Works for MP4 and GIF, and together with subtitles (subtitle lines move up out of the way). The preview shows what will be burned in.
+- **Fit for Discord**: off by default. Turn it on and pick 10 MB (free), 50 MB (Nitro Basic) or 500 MB (Nitro); JClipper picks the bitrate, and lowers the resolution (GIF: size and frame rate) as far as needed to stay under the limit, re-encoding smaller if the first try is still too big. Clips too long to fit at all are refused up front.
 
 **Create clip** shows real progress with an ETA. You can cancel, reload, or leave the page: the clip still finishes and shows up under **Clips**.
 
 ### 4. Clips
 Each clip has its own page with a player, details, **Download**, **Share** (native share sheet on phones), **Edit as new clip**, and **Delete**. The **Clips** page lists everything newest first with thumbnails, search and format filters.
+
+Star clips (☆ on the thumbnail or the clip page) and give them **tags** (on the clip page; existing tags are suggested). The Clips page filters by favourites and by tag; tapping a tag on a card filters by it.
+
+**Board** (in the menu) is a reaction board for your phone: a tight grid of your favourites (or all clips, or one tag) where one tap does what you pick under **Tap to**: **Copy link** (with S3 configured), **Share** (the share sheet; only offered on devices that can share files, i.e. phones), **Download**, or **Open clip**. For Copy link, **Link expires** sets how long the link lasts (default: `SHARE_EXPIRY_DAYS`). Each copy sets the expiry to that from now, longer or shorter, on the same link, so changing it and copying again updates a link you've already shared. Both settings are remembered on each device. Add the Board to your home screen for one-tap reactions.
 
 ### 5. Share links (S3)
 The **Share link** panel on a clip page uploads the clip to its own folder in the bucket:

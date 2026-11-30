@@ -3,11 +3,14 @@ from __future__ import annotations
 
 from flask import Blueprint, abort, jsonify, request, url_for
 
+from . import captions
 from . import media as ff
 from . import services, shares
 from .names import parse_timestamp
 from .s3 import S3Error
 from .bazarr import BazarrError
+from .clips import clean_tags
+from .jobs import TARGET_MARGIN, plan_for_target
 from .sync import SyncError
 
 bp = Blueprint('api', __name__, url_prefix='/api')
@@ -28,7 +31,7 @@ def _api_error(e: ApiError):
 def _require_json_for_writes():
     # Cross-site forms can't send application/json without a CORS preflight, so this
     # doubles as CSRF protection for the state-changing endpoints.
-    if request.method in ('POST', 'DELETE', 'PUT') and not request.is_json:
+    if request.method in ('POST', 'DELETE', 'PUT', 'PATCH') and not request.is_json:
         return jsonify(error='Expected a JSON request body'), 415
 
 
@@ -272,6 +275,9 @@ def media_preview(media_id):
 
 # ----- jobs ---------------------------------------------------------------------
 
+TARGET_SIZES = (0, 10, 50, 500)  # Discord: free, Nitro Basic, Nitro
+
+
 def _options(body: dict, info: ff.MediaInfo) -> ff.ClipOptions:
     fmt = str(body.get('format', 'mp4')).lower()
     if fmt not in ff.FORMATS:
@@ -295,9 +301,23 @@ def _options(body: dict, info: ff.MediaInfo) -> ff.ClipOptions:
     if preset not in ff.PRESETS:
         raise ApiError(f'Unknown preset: {preset}')
     silent = bool(body.get('silent')) and fmt == 'mp4'
+    video = fmt in ff.VIDEO_FORMATS
+    style = str(body.get('sub_style') or 'classic')
+    if style not in captions.SUB_STYLES:
+        raise ApiError(f'Unknown subtitle style: {style}')
+    position = 'top' if body.get('sub_position') == 'top' else 'bottom'
+    try:
+        target_mb = int(body.get('target_mb') or 0)
+    except (TypeError, ValueError) as e:
+        raise ApiError('target_mb must be a number of MB') from e
+    if target_mb not in TARGET_SIZES:
+        raise ApiError('Size limit must be one of ' + ', '.join(f'{t} MB' for t in TARGET_SIZES if t))
     return ff.ClipOptions(format=fmt, scale=scale, audio_index=audio_index, crf=crf, preset=preset,
-                          silent=silent, burn_subs=bool(body.get('burn_subs')) and fmt in ff.VIDEO_FORMATS,
-                          sub_offset=sub_offset)
+                          silent=silent, burn_subs=bool(body.get('burn_subs')) and video,
+                          sub_offset=sub_offset, sub_style=style, sub_position=position,
+                          top_text=captions.clean_caption(body.get('top_text')) if video else '',
+                          bottom_text=captions.clean_caption(body.get('bottom_text')) if video else '',
+                          target_mb=target_mb if video else 0)
 
 
 @bp.post('/jobs')
@@ -319,6 +339,11 @@ def create_job():
     opts = _options(body, info)
     if opts.burn_subs and not m.srt:
         raise ApiError('This video has no subtitle file to burn in.')
+    if opts.target_mb:
+        try:  # fail now, with a clear message, if the clip can't fit at all
+            plan_for_target(opts, info, end - start, int(opts.target_mb * 1_000_000 * TARGET_MARGIN))
+        except ValueError as e:
+            raise ApiError(str(e)) from e
     job = svc.jobs.submit(m, start, end, opts)
     return jsonify(_job_json(job)), 201
 
@@ -364,11 +389,19 @@ def _share_json(svc, clip, info: dict | None) -> dict:
 
 @bp.post('/clips/<name>/link')
 def clip_link(name):
-    """Share with the existing/default expiry and return the link (Copy link button)."""
+    """Share and return the link (Copy link button, Board). Optional body {"expires_days": N, 0 = never}:
+    the link then lasts at least that long (see S3.link)."""
     svc = services()
     c = _clip(name)
+    body = request.get_json(silent=True) or {}
+    days = body.get('expires_days')
+    if days is not None:
+        try:
+            svc.s3.expiry_from_days(days)
+        except S3Error as e:
+            raise ApiError(str(e)) from e
     try:
-        url = svc.s3.link(c)
+        url = svc.s3.link(c, days)
     except S3Error as e:
         raise ApiError(str(e), 502) from e
     data = _share_json(svc, c, svc.s3.share_info(svc.clips.get(c.name)))
@@ -404,6 +437,31 @@ def clip_unshare(name):
     ok = svc.s3.unshare(c)
     return jsonify(shared=False, removed=ok,
                    warning=None if ok else 'S3 could not be reached; the link will be removed on the next retry.')
+
+
+@bp.patch('/clips/<name>')
+def clip_update(name):
+    """Change a clip's favourite flag and/or tags: {"favorite": bool, "tags": [..] or "a, b"}."""
+    svc = services()
+    c = _clip(name)
+    body = _body()
+    changes = {}
+    if 'favorite' in body:
+        changes['favorite'] = bool(body['favorite'])
+    if 'tags' in body:
+        if not isinstance(body['tags'], (list, str)):
+            raise ApiError('tags must be a list or a comma-separated string.')
+        changes['tags'] = clean_tags(body['tags'])
+    if not changes:
+        raise ApiError('Nothing to change (send favorite and/or tags).')
+    svc.clips.update_meta(c.name, **changes)
+    c = svc.clips.get(c.name)
+    return jsonify(name=c.name, favorite=c.favorite, tags=list(c.tags))
+
+
+@bp.get('/clips/tags')
+def clip_tags():
+    return jsonify(tags=[{'tag': t, 'count': n} for t, n in services().clips.all_tags()])
 
 
 @bp.delete('/clips/<name>')

@@ -142,7 +142,7 @@ def episode_display_name(show: str, filename: str) -> str | None:
 
 FILE_TS_RE = re.compile(r'^\d{2}-\d{2}-\d{2}\.\d{3}$')
 RES_RE = re.compile(r'^\d+x\d+(?:p\d+(?:\.\d+)?)?$')
-_FLAG_TOKENS = {'silent', 'subs'}
+_FLAG_TOKENS = {'silent', 'subs', 'captions'}
 
 
 def slug(text: str) -> str:

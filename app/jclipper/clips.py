@@ -30,6 +30,8 @@ class Clip:
     media_id: str = ''
     options: dict = field(default_factory=dict)
     s3: dict = field(default_factory=dict)
+    favorite: bool = False
+    tags: tuple = ()
 
     @property
     def duration(self) -> float | None:
@@ -146,6 +148,8 @@ class ClipStore:
             media_id=meta.get('media_id', ''),
             options=meta.get('options') or {},
             s3=meta.get('s3') or {},
+            favorite=bool(meta.get('favorite')),
+            tags=tuple(meta.get('tags') or ()),
         )
 
     def list(self) -> list[Clip]:
@@ -157,6 +161,14 @@ class ClipStore:
         clips = [c for c in (self.get(n) for n in names if self.is_valid_name(n)) if c]
         clips.sort(key=lambda c: c.created, reverse=True)
         return clips
+
+    def all_tags(self, clips: list[Clip] | None = None) -> list[tuple[str, int]]:
+        """[(tag, number of clips)] sorted by use, then name."""
+        counts: dict[str, int] = {}
+        for c in clips if clips is not None else self.list():
+            for t in c.tags:
+                counts[t] = counts.get(t, 0) + 1
+        return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
 
     def read_log(self, name: str) -> str:
         try:
@@ -227,3 +239,18 @@ class ClipStore:
                 log.warning('Thumbnail failed for %s: %s', name, e)
                 return None
         return thumb
+
+
+MAX_TAGS = 12
+MAX_TAG_LEN = 32
+
+
+def clean_tags(raw) -> list[str]:
+    """Lower-case, trimmed, de-duplicated tags (order kept). Accepts a list or a comma-separated string."""
+    items = raw.split(',') if isinstance(raw, str) else list(raw or [])
+    out = []
+    for item in items:
+        tag = ' '.join(str(item).lower().replace('#', ' ').split())[:MAX_TAG_LEN]
+        if tag and tag not in out:
+            out.append(tag)
+    return out[:MAX_TAGS]

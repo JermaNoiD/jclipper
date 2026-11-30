@@ -99,6 +99,22 @@
   .cue.is-current { @apply ring-2 ring-inset ring-amber-400; }
   .cue-tag { @apply shrink-0 self-start whitespace-nowrap text-[10px] font-bold uppercase leading-5 tracking-wide; }
 
+  /* Favourite star (on thumbnails and clip pages) and tag chips */
+  .fav-btn { @apply inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition hover:bg-black/75; }
+  .fav-btn[aria-pressed="true"] { @apply text-amber-400; }
+  .fav-btn.fav-plain { @apply bg-transparent text-gray-400 backdrop-blur-none hover:bg-gray-100 dark:hover:bg-gray-700; }
+  .fav-btn.fav-plain[aria-pressed="true"] { @apply text-amber-500; }
+  .tag { @apply inline-flex items-center rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600; }
+
+  /* Reaction board tiles */
+  .board-tile { @apply relative aspect-video overflow-hidden rounded-lg bg-gray-300 shadow-sm dark:bg-gray-800; }
+  .board-title { @apply absolute inset-x-0 bottom-0 line-clamp-2 bg-gradient-to-t from-black/85 via-black/50 to-transparent px-2 pb-1.5 pt-5 text-left text-xs font-semibold leading-tight text-white; }
+  .board-flash { @apply pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-green-600/85 px-2 text-center text-sm leading-tight font-semibold text-white opacity-0 transition-opacity; }
+  .board-tile.flashing .board-flash { @apply opacity-100; }
+  .board-tile.busy::after { content: ''; @apply absolute inset-0 z-20 animate-pulse bg-white/30; }
+  .no-scrollbar { scrollbar-width: none; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+
   /* Trim timeline */
   .timeline { @apply relative h-12 rounded-lg bg-gray-200 dark:bg-gray-900 cursor-pointer select-none overflow-hidden touch-none; }
   .timeline-sel { @apply absolute inset-y-0 bg-blue-500/25 border-y-2 border-blue-500; }
@@ -106,7 +122,18 @@
   .timeline-handle::before { content: ''; @apply h-5 w-0.5 rounded bg-amber-800/60; }
   .timeline-playhead { @apply absolute inset-y-0 w-0.5 -ml-px bg-red-500 z-20 pointer-events-none; }
   /* Current subtitle line over the editor preview */
-  .sub-overlay { @apply pointer-events-none absolute inset-x-4 bottom-12 text-center text-sm sm:text-lg font-semibold leading-snug text-white whitespace-pre-line; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 1px 2px #000; }
+  .sub-overlay { @apply pointer-events-none absolute inset-x-[4%] bottom-[12%] text-center font-semibold leading-snug text-white whitespace-pre-line; font-size: 5.5cqh; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 1px 2px #000; }
+  @font-face { font-family: 'Anton'; src: url('/static/fonts/Anton-Regular.ttf') format('truetype'); font-display: swap; }
+  /* Live preview of burned-in text over the editor video (sizes follow the export: % of frame height via cqh) */
+  .cap-overlay { @apply pointer-events-none absolute inset-x-[4%] text-center uppercase leading-tight text-white; font-family: 'Anton', Impact, sans-serif; font-size: 14cqh; -webkit-text-stroke: 0.07em #000; paint-order: stroke fill; }
+  .cap-top { top: 5%; }
+  .cap-bottom { bottom: 5%; }
+  .sub-overlay[data-style="clean"] { font-weight: 700; font-size: 6.2cqh; }
+  .sub-overlay[data-style="boxed"] { font-size: 5.2cqh; text-shadow: none; }
+  .sub-overlay[data-style="boxed"] > span { @apply rounded-sm bg-black/70 px-2 py-0.5 [box-decoration-break:clone]; }
+  .sub-overlay[data-style="meme"] { font-family: 'Anton', Impact, sans-serif; font-weight: 400; text-transform: uppercase; font-size: 11cqh; -webkit-text-stroke: 0.06em #000; paint-order: stroke fill; }
+  .sub-overlay[data-position="top"] { bottom: auto; top: 5%; }
+  .sub-overlay.above-caption { bottom: 24%; }
   .timeline-cue { @apply absolute bottom-0 h-1.5 bg-gray-400/70 dark:bg-gray-500/70 pointer-events-none; }
 
   .toast { @apply pointer-events-auto flex items-start gap-3 rounded-lg border px-4 py-3 text-sm shadow-lg bg-white border-gray-200 text-gray-800 dark:bg-gray-800 dark:border-gray-700 dark:text-gray-100; }

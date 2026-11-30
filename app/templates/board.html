@@ -1,0 +1,147 @@
+{% extends 'base.html' %}
+{% from '_macros.html' import empty_state, clip_data, fav_button with context %}
+{% block title %}Reaction board{% endblock %}
+{% block content %}
+<main class="page-wide">
+    <div class="mb-3 flex flex-wrap items-end justify-between gap-2">
+        <div>
+            <h1 class="page-title">Reaction board</h1>
+            <p class="page-subtitle"><span id="board-help">Tap a clip to share it.</span> <span id="board-count"></span></p>
+        </div>
+        <input type="search" id="board-q" class="search w-full sm:w-64" placeholder="Filter…" autocomplete="off" aria-label="Filter clips" data-search data-target="#board" data-counter="#board-count" data-empty="#board-empty">
+    </div>
+
+    {% if clips %}
+    <div class="no-scrollbar -mx-4 mb-3 flex gap-2 overflow-x-auto px-4 pb-1" id="board-chips">
+        <button type="button" class="chip shrink-0" data-view="fav" aria-pressed="{{ 'true' if has_favorites else 'false' }}"><i class="fas fa-star mr-1 text-amber-500"></i>Favourites</button>
+        <button type="button" class="chip shrink-0" data-view="all" aria-pressed="{{ 'false' if has_favorites else 'true' }}">All</button>
+        {% for tag, n in tags %}<button type="button" class="chip shrink-0" data-view="tag" data-tag="{{ tag }}" aria-pressed="false"><i class="fas fa-tag mr-1 text-[10px] text-gray-400"></i>{{ tag }}</button>{% endfor %}
+    </div>
+
+    <div class="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm" id="board-settings">
+        <label class="flex items-center gap-2">
+            <span class="text-gray-500 dark:text-gray-400">Tap to</span>
+            <select id="board-action" class="input w-auto py-1.5 text-sm">
+                {% if s3_enabled %}<option value="link">Copy link</option>{% endif %}
+                <option value="share">Share</option>
+                <option value="download">Download</option>
+                <option value="open">Open clip</option>
+            </select>
+        </label>
+        {% if s3_enabled %}
+        <label class="flex items-center gap-2" id="board-expiry-wrap">
+            <span class="text-gray-500 dark:text-gray-400">Link expires</span>
+            <select id="board-expiry" class="input w-auto py-1.5 text-sm">
+                {% for d, l in [(1, 'In 1 day'), (7, 'In 7 days'), (30, 'In 30 days'), (90, 'In 90 days'), (365, 'In 1 year'), (0, 'Never')] %}
+                <option value="{{ d }}" {% if d == share_expiry_days %}selected{% endif %}>{{ l }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        {% endif %}
+    </div>
+
+    <div id="board" class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5"{% if has_favorites %} data-fav="1"{% endif %}>
+        {% for clip in clips %}
+        <article class="board-tile group" data-name="{{ (clip.title ~ ' ' ~ clip.tags | join(' ')) | lower }}" data-fav="{{ '1' if clip.favorite else '0' }}" data-tags="{{ clip.tags | join('|') }}" data-clip="{{ clip_data(clip) }}">
+            <button type="button" class="absolute inset-0 z-0 block w-full" data-board-tap aria-label="{{ clip.title }}">
+                <img src="{{ url_for('views.clip_thumb', name=clip.name) }}" alt="" loading="lazy" class="h-full w-full object-cover" onerror="this.remove()">
+                <span class="board-title">{{ clip.title }}</span>
+            </button>
+            <span class="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-white">{{ clip.format }}</span>
+            {{ fav_button(clip, 'absolute right-1.5 top-1.5 z-10 h-8 w-8') }}
+            <a href="{{ url_for('views.clip', name=clip.name) }}" data-open class="absolute bottom-1.5 right-1.5 z-10 hidden h-7 w-7 items-center justify-center rounded-full bg-black/55 text-xs text-white group-hover:flex" title="Open clip"><i class="fas fa-up-right-from-square"></i></a>
+            <span class="board-flash" aria-hidden="true"><i class="fas fa-check mr-1"></i><span data-flash-text>Copied</span></span>
+        </article>
+        {% endfor %}
+    </div>
+    <div id="board-empty" class="card hidden">{{ empty_state('fa-star', 'Nothing here yet', 'Star clips (or tag them) on the Clips page to build your board.') }}</div>
+    {% else %}
+    <div class="card">{{ empty_state('fa-bolt', 'No clips yet', 'Make some clips, star your favourites, and they show up here for quick sharing.') }}</div>
+    {% endif %}
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+    const board = document.getElementById('board');
+    if (!board) return;
+    const chips = document.getElementById('board-chips');
+    chips.addEventListener('click', (e) => {
+        const chip = e.target.closest('[data-view]');
+        if (!chip) return;
+        chips.querySelectorAll('[data-view]').forEach((c) => c.setAttribute('aria-pressed', String(c === chip)));
+        board.dataset.fav = chip.dataset.view === 'fav' ? '1' : '';
+        board.dataset.tag = chip.dataset.view === 'tag' ? chip.dataset.tag : '';
+        board.dispatchEvent(new Event('jc:filter'));
+    });
+
+    // ----- what a tap does (remembered on this device) -----
+    const actionSel = document.getElementById('board-action');
+    const expirySel = document.getElementById('board-expiry');
+    const KEY = 'jc:board';
+    const HELP = { link: 'Tap a clip to copy its link.', share: 'Tap a clip to share it.',
+                   download: 'Tap a clip to download it.', open: 'Tap a clip to open it.' };
+    let prefs = {};
+    // "Share" means the phone's share sheet. Where files can't be shared (most desktop browsers) it would just
+    // copy the link again, so it isn't offered there, as with the Share buttons on the Clips pages.
+    if (!JC.canShareFiles()) {
+        const opt = actionSel.querySelector('option[value="share"]');
+        if (opt) opt.remove();
+    }
+    try { prefs = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { prefs = {}; }
+    if (prefs.action && actionSel.querySelector('option[value="' + prefs.action + '"]')) actionSel.value = prefs.action;
+    if (expirySel && prefs.expiry != null && expirySel.querySelector('option[value="' + prefs.expiry + '"]')) expirySel.value = String(prefs.expiry);
+    function applyPrefs() {
+        const wrap = document.getElementById('board-expiry-wrap');
+        if (wrap) wrap.classList.toggle('hidden', actionSel.value !== 'link');
+        document.getElementById('board-help').textContent = HELP[actionSel.value];
+        prefs = { action: actionSel.value, expiry: expirySel ? Number(expirySel.value) : null };
+        try { localStorage.setItem(KEY, JSON.stringify(prefs)); } catch (e) { /* private mode */ }
+    }
+    actionSel.addEventListener('change', applyPrefs);
+    if (expirySel) expirySel.addEventListener('change', applyPrefs);
+    applyPrefs();
+
+    function flash(tile, text) {
+        tile.querySelector('[data-flash-text]').textContent = text;
+        tile.classList.add('flashing');
+        setTimeout(() => tile.classList.remove('flashing'), 1400);
+    }
+    function expiryText(expires) {
+        if (!expires) return 'never expires';
+        const days = Math.round((expires * 1000 - Date.now()) / 86400000);
+        return days <= 1 ? 'expires in 1 day' : 'expires in ' + days + ' days';
+    }
+    board.addEventListener('click', async (e) => {
+        const btn = e.target.closest('[data-board-tap]');
+        if (!btn) return;
+        const tile = btn.closest('[data-clip]');
+        const clip = JSON.parse(tile.dataset.clip);
+        const action = actionSel.value;
+        if (action === 'open') { window.location.href = tile.querySelector('[data-open]').href; return; }
+        if (action === 'download') {
+            const a = document.createElement('a');
+            a.href = clip.fileUrl + (clip.fileUrl.includes('?') ? '&' : '?') + 'download=1';
+            a.download = clip.name;
+            document.body.appendChild(a); a.click(); a.remove();
+            flash(tile, 'Downloading');
+            return;
+        }
+        if (action === 'share' || !clip.s3) { JC.shareClip(clip); return; }
+        // Copy link: the request starts now and the clipboard write waits for it (keeps the tap's permission on iOS).
+        const pending = JC.getShare(clip, Number(expirySel.value));
+        tile.classList.add('busy');
+        try {
+            const { text, copied } = await JC.copyPendingText(pending.then((d) => d.url));
+            const info = await pending;
+            if (copied) flash(tile, 'Copied · ' + expiryText(info.expires));
+            else window.prompt('Copy this link:', text);
+        } catch (err) {
+            JC.toast(err.message, 'error');
+        } finally {
+            tile.classList.remove('busy');
+        }
+    });
+})();
+</script>
+{% endblock %}

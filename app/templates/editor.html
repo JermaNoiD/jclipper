@@ -11,9 +11,11 @@
 
     <!-- Preview & trim -->
     <section class="card overflow-hidden">
-        <div class="relative aspect-video bg-black">
+        <div class="relative aspect-video bg-black [container-type:size]">
             <video id="video" class="h-full w-full" controls playsinline preload="auto"></video>
-            <div id="sub-overlay" class="sub-overlay hidden" aria-hidden="true"></div>
+            <div id="sub-overlay" class="sub-overlay hidden" data-style="classic" data-position="bottom" aria-hidden="true"></div>
+            <div id="cap-top" class="cap-overlay cap-top hidden" aria-hidden="true"></div>
+            <div id="cap-bottom" class="cap-overlay cap-bottom hidden" aria-hidden="true"></div>
             <div id="preview-overlay" class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 px-6 text-center text-sm text-gray-100">
                 <i id="preview-icon" class="fas fa-spinner fa-spin text-2xl"></i>
                 <p id="preview-text">Preparing preview…</p>
@@ -149,7 +151,36 @@
                     <label id="opt-silent" class="flex items-center gap-2 text-sm"><input type="checkbox" id="chk-silent"> Silent (no audio track)</label>
                     {% if media.has_srt %}
                     <label id="opt-subs" class="flex items-center gap-2 text-sm"><input type="checkbox" id="chk-subs"> Burn in subtitles</label>
+                    <div id="grp-substyle" class="hidden flex-wrap items-center gap-2 pl-6">
+                        <select id="sel-substyle" class="input w-auto py-1.5 text-sm" aria-label="Subtitle style">
+                            <option value="classic">Classic</option>
+                            <option value="clean">Clean (bold)</option>
+                            <option value="boxed">Boxed</option>
+                            <option value="meme">Meme</option>
+                        </select>
+                        <div class="seg" role="group" aria-label="Subtitle position">
+                            <button type="button" class="seg-btn" data-subpos="bottom" aria-pressed="true">Bottom</button>
+                            <button type="button" class="seg-btn" data-subpos="top" aria-pressed="false">Top</button>
+                        </div>
+                    </div>
                     {% endif %}
+                    <label id="opt-target" class="flex flex-wrap items-center gap-2 text-sm">
+                        <input type="checkbox" id="chk-target"> Fit for Discord
+                        <select id="sel-target" class="input w-auto py-1 text-sm" aria-label="Size limit" disabled>
+                            <option value="10">10 MB (free)</option>
+                            <option value="50">50 MB (Nitro Basic)</option>
+                            <option value="500">500 MB (Nitro)</option>
+                        </select>
+                    </label>
+                    <p id="target-hint" class="hint hidden pl-6">Quality and, if needed, resolution are chosen to fit; the editor's quality setting is ignored.</p>
+                </div>
+
+                <div id="grp-captions" class="space-y-2 sm:col-span-2">
+                    <span class="label">Captions <span class="font-normal text-gray-400">(optional, meme style)</span></span>
+                    <div class="grid gap-2 sm:grid-cols-2">
+                        <input id="in-top-text" class="input" maxlength="120" placeholder="Top text" autocomplete="off" aria-label="Top caption">
+                        <input id="in-bottom-text" class="input" maxlength="120" placeholder="Bottom text" autocomplete="off" aria-label="Bottom caption">
+                    </div>
                 </div>
             </div>
 

@@ -37,6 +37,10 @@
     'shared': s3_enabled and ((clip.s3 or {}).get('prefix') or (clip.s3 or {}).get('key')) and True or False} | tojson | forceescape }}
 {%- endmacro %}
 
+{% macro fav_button(clip, extra='') -%}
+<button type="button" class="fav-btn {{ extra }}" data-clip-action="favorite" aria-pressed="{{ 'true' if clip.favorite else 'false' }}" title="{{ 'Remove from favourites' if clip.favorite else 'Add to favourites' }}"><i class="{{ 'fas' if clip.favorite else 'far' }} fa-star"></i><span class="sr-only">Favourite</span></button>
+{%- endmacro %}
+
 {% macro share_badge(clip) -%}
 {% set info = clip.s3 or {} %}
 {% if s3_enabled and info.get('prefix') %}

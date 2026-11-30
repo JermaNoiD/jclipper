@@ -1,8 +1,8 @@
 {% extends 'base.html' %}
-{% from '_macros.html' import breadcrumbs, clip_data, format_badge, share_badge with context %}
+{% from '_macros.html' import breadcrumbs, clip_data, format_badge, share_badge, fav_button with context %}
 {% block title %}{{ clip.title }}{% endblock %}
 {% block content %}
-<main class="page" data-clip="{{ clip_data(clip) }}">
+<main class="page" data-clip="{{ clip_data(clip) }}" data-fav="{{ '1' if clip.favorite else '0' }}">
     {{ breadcrumbs([('Clips', url_for('views.clips'))], clip.title) }}
 
     {% if is_new %}
@@ -10,16 +10,25 @@
     {% endif %}
 
     <div class="mb-4">
-        <h1 class="page-title">{{ clip.title }}</h1>
+        <div class="flex items-start gap-2">
+            <h1 class="page-title min-w-0 flex-1">{{ clip.title }}</h1>
+            {{ fav_button(clip, 'fav-plain shrink-0') }}
+        </div>
         <div class="mt-2 flex flex-wrap items-center gap-2">
             {{ format_badge(clip.format) }}
             {% if clip.start is not none %}<span class="badge font-mono">{{ clip.start | short_ts }} → {{ clip.end | short_ts }}</span>{% endif %}
             {% if clip.duration %}<span class="badge">{{ clip.duration | duration }}</span>{% endif %}
             {% if clip.resolution %}<span class="badge">{{ clip.resolution }}</span>{% endif %}
-            {% for f in clip.flags %}<span class="badge">{{ 'Silent' if f == 'silent' else 'Subtitles' if f == 'subs' else f }}</span>{% endfor %}
+            {% for f in clip.flags %}<span class="badge">{{ 'Silent' if f == 'silent' else 'Subtitles' if f == 'subs' else 'Captions' if f == 'captions' else f }}</span>{% endfor %}
             <span class="badge">{{ clip.size | filesize }}</span>
             {{ share_badge(clip) }}
             <span class="hint" title="{{ clip.created | datetime }}">{{ clip.created | timeago }}</span>
+        </div>
+        <div class="mt-3 flex flex-wrap items-center gap-1.5" id="tag-editor">
+            <i class="fas fa-tag text-xs text-gray-400" aria-hidden="true"></i>
+            <span id="tag-list" class="contents">{% for t in clip.tags %}<span class="tag gap-1">{{ t }}<button type="button" class="text-gray-400 hover:text-red-500" data-remove-tag="{{ t }}" aria-label="Remove tag {{ t }}"><i class="fas fa-xmark text-[10px]"></i></button></span>{% endfor %}</span>
+            <input id="tag-input" class="w-40 rounded-full border border-dashed border-gray-300 bg-transparent px-2.5 py-0.5 text-xs outline-none focus:border-blue-500 dark:border-gray-600" placeholder="Add a tag…" list="tag-suggestions" maxlength="32" autocomplete="off" enterkeyhint="done" aria-label="Add a tag">
+            <datalist id="tag-suggestions">{% for t, n in all_tags %}<option value="{{ t }}">{% endfor %}</datalist>
         </div>
     </div>
 
@@ -94,6 +103,40 @@
 </main>
 {% endblock %}
 {% block scripts %}
+<script>
+(function () {
+    const holder = document.querySelector('main[data-clip]');
+    const clip = JSON.parse(holder.dataset.clip);
+    const list = document.getElementById('tag-list');
+    const input = document.getElementById('tag-input');
+    let tags = {{ clip.tags | list | tojson }};
+    function draw() {
+        list.innerHTML = tags.map((t) => '<span class="tag gap-1">' + JC.escapeHtml(t) + '<button type="button" class="text-gray-400 hover:text-red-500" data-remove-tag="' + JC.escapeHtml(t) + '" aria-label="Remove tag ' + JC.escapeHtml(t) + '"><i class="fas fa-xmark text-[10px]"></i></button></span>').join('');
+    }
+    async function save(next) {
+        try {
+            const res = await JC.api('/api/clips/' + encodeURIComponent(clip.name), { method: 'PATCH', json: { tags: next } });
+            tags = res.tags;
+            draw();
+        } catch (e) { JC.toast(e.message, 'error'); }
+    }
+    function addFromInput() {
+        const v = input.value.trim();
+        if (!v) return;
+        input.value = '';
+        save(tags.concat(v.split(',')));
+    }
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addFromInput(); }
+        else if (e.key === 'Backspace' && !input.value && tags.length) save(tags.slice(0, -1));
+    });
+    input.addEventListener('change', addFromInput);  // picking a suggestion
+    list.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-remove-tag]');
+        if (b) save(tags.filter((t) => t !== b.dataset.removeTag));
+    });
+})();
+</script>
 {% if s3_enabled %}
 <script id="share-state" type="application/json">{{ share_state | tojson }}</script>
 <script>

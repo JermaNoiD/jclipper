@@ -268,6 +268,15 @@ class ClipOptions:
     silent: bool = False
     burn_subs: bool = False
     sub_offset: float = 0.0  # temporary timing shift for burned-in subtitles (quick sync / nudges)
+    sub_style: str = 'classic'  # look of burned-in subtitle lines (captions.SUB_STYLES)
+    sub_position: str = 'bottom'
+    top_text: str = ''  # meme-style captions over the whole clip
+    bottom_text: str = ''
+    target_mb: int = 0  # fit the file under this many MB (Discord), 0 = off
+    # Set by the size-target encoder, not by users:
+    video_kbps: int = 0
+    audio_kbps: int = 192
+    gif_fps: int = 0
 
 
 def _escape_filter_path(path: str) -> str:
@@ -277,10 +286,15 @@ def _escape_filter_path(path: str) -> str:
 
 def build_clip_command(source: str, output: str, start: float, duration: float, info: MediaInfo,
                        opts: ClipOptions, subtitle_file: str | None = None, gif_fps: int = 15) -> list[str]:
-    cmd = ['ffmpeg', '-hide_banner', '-nostdin', '-y', '-err_detect', 'ignore_err',
-           '-probesize', '100M', '-analyzeduration', '100M', '-ss', f'{start:.3f}', '-i', source,
-           '-t', f'{duration:.3f}', '-map_metadata', '-1', '-map_chapters', '-1', '-sn']
     fmt = opts.format
+    # GIF: -t must limit the *input*. palettegen only emits its palette when its input ends, so with an
+    # output -t nothing is ever written, the limit is never reached and ffmpeg reads (and buffers) the rest
+    # of the movie.
+    limit = ['-t', f'{duration:.3f}']
+    cmd = ['ffmpeg', '-hide_banner', '-nostdin', '-y', '-err_detect', 'ignore_err',
+           '-probesize', '100M', '-analyzeduration', '100M', '-ss', f'{start:.3f}',
+           *(limit if fmt == 'gif' else []), '-i', source, *([] if fmt == 'gif' else limit),
+           '-map_metadata', '-1', '-map_chapters', '-1', '-sn']
     audio_index = min(max(opts.audio_index, 0), max(len(info.audio) - 1, 0))
 
     if fmt in AUDIO_FORMATS:
@@ -295,11 +309,12 @@ def build_clip_command(source: str, output: str, start: float, duration: float, 
     if opts.scale < 1.0 and info.has_video:
         w, h = scaled_size(info, opts.scale)
         filters.append(f'scale={w}:{h}:flags=lanczos')
-    if opts.burn_subs and subtitle_file:
-        filters.append(f'subtitles=filename={_escape_filter_path(subtitle_file)}')
+    if subtitle_file:
+        from .captions import FONTS_DIR
+        filters.append(f'subtitles=filename={_escape_filter_path(subtitle_file)}:fontsdir={_escape_filter_path(FONTS_DIR)}')
 
     if fmt == 'gif':
-        chain = [f'fps={gif_fps}'] + filters
+        chain = [f'fps={opts.gif_fps or gif_fps}'] + filters
         graph = ','.join(chain) + ',split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle'
         return cmd + ['-map', '0:v:0', '-an', '-vf', graph, '-loop', '0', output]
 
@@ -309,9 +324,13 @@ def build_clip_command(source: str, output: str, start: float, duration: float, 
     if opts.silent or not info.audio:
         cmd += ['-an']
     else:
-        cmd += ['-map', f'0:a:{audio_index}', '-c:a', 'aac', '-b:a', '192k', '-ac', '2']
-    cmd += ['-vf', ','.join(filters), '-c:v', 'libx264', '-crf', str(opts.crf), '-preset', opts.preset,
-            '-movflags', '+faststart']
+        cmd += ['-map', f'0:a:{audio_index}', '-c:a', 'aac', '-b:a', f'{opts.audio_kbps}k', '-ac', '2']
+    if opts.video_kbps:  # size target: constrained average bitrate instead of constant quality
+        k = opts.video_kbps
+        rate = ['-b:v', f'{k}k', '-maxrate', f'{int(k * 1.25)}k', '-bufsize', f'{k * 2}k']
+    else:
+        rate = ['-crf', str(opts.crf)]
+    cmd += ['-vf', ','.join(filters), '-c:v', 'libx264', *rate, '-preset', opts.preset, '-movflags', '+faststart']
     return cmd + [output]
 
 

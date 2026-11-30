@@ -230,7 +230,18 @@ def clip_or_404(name: str):
 
 @bp.route('/clips')
 def clips():
-    return render_template('clips.html', clips=services().clips.list())
+    svc = services()
+    clips = svc.clips.list()
+    return render_template('clips.html', clips=clips, tags=svc.clips.all_tags(clips))
+
+
+@bp.route('/board')
+def board():
+    """Reaction board: favourites (or everything / a tag) as a dense, phone-first grid; tap to copy a link."""
+    svc = services()
+    clips = [c for c in svc.clips.list() if not c.is_audio]
+    return render_template('board.html', clips=clips, tags=svc.clips.all_tags(clips),
+                           has_favorites=any(c.favorite for c in clips))
 
 
 @bp.route('/clips/<name>')
@@ -242,7 +253,8 @@ def clip(name):
     share_state = {'shared': bool(share), 'url': (share or {}).get('url'), 'expires': (share or {}).get('expires'),
                    'page': svc.s3.public}
     return render_template('clip.html', clip=c, source=source, log_text=svc.clips.read_log(c.name),
-                           is_new=request.args.get('new') == '1', share_state=share_state)
+                           is_new=request.args.get('new') == '1', share_state=share_state,
+                           all_tags=svc.clips.all_tags())
 
 
 @bp.route('/shares')

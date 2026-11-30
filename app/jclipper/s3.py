@@ -141,13 +141,19 @@ class S3Uploader:
         info = clip.s3 or {}
         return info if info.get('prefix') else None
 
-    def link(self, clip) -> str:
-        """Share with the default expiry if needed, and return the link."""
+    def link(self, clip, expires_days=None) -> str:
+        """Share if needed and return the link (always the same link for a clip).
+
+        Without `expires_days` a new share gets the default expiry and an existing one keeps its own.
+        With it (Board), the share's expiry is set to exactly that from now, longer or shorter.
+        """
         current = self.share_info(clip)
-        if current and current.get('url') and self.public:
-            return current['url']
-        expires = current.get('expires') if current else self.expiry_from_days(self.config.share_expiry_days)
-        return self.share(clip, expires)['url']
+        if expires_days is None:
+            if current and current.get('url') and self.public:
+                return current['url']
+            expires = current.get('expires') if current else self.expiry_from_days(self.config.share_expiry_days)
+            return self.share(clip, expires)['url']
+        return self.share(clip, self.expiry_from_days(expires_days))['url']
 
     def share(self, clip, expires: float | None, render_page=None) -> dict:
         """Upload (or refresh) a clip's share folder. Returns the share info."""

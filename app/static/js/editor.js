@@ -172,7 +172,12 @@
     }
     if (text === overlayText) return;
     overlayText = text;
-    subOverlay.textContent = text;
+    subOverlay.textContent = '';
+    if (text) {
+      const span = document.createElement('span');  // inline, so the boxed style hugs each line
+      span.textContent = text;
+      subOverlay.appendChild(span);
+    }
     subOverlay.classList.toggle('hidden', !text);
   }
 
@@ -589,6 +594,7 @@
     if ($('grp-audio')) $('grp-audio').classList.toggle('hidden', f === 'gif' || (f === 'mp4' && silentChk.checked));
     if (isVideo) sizeSel.value = String(defaultSizeFor(f));
     if (fromUser) persist();
+    renderText();
     updateSummary();
   }
   segBtns.forEach((b) => b.addEventListener('click', () => setFormat(b.dataset.format, true)));
@@ -599,7 +605,49 @@
     updateSummary();
   });
   if (silentChk) silentChk.addEventListener('change', () => { setFormat(format, true); });
-  if (subsChk) subsChk.addEventListener('change', persist);
+  // ----- burned-in text: style, position, captions; size target -----
+  const styleSel = $('sel-substyle');
+  const topIn = $('in-top-text'), bottomIn = $('in-bottom-text');
+  const targetChk = $('chk-target'), targetSel = $('sel-target');
+  let subPos = saved.subPosition === 'top' ? 'top' : 'bottom';
+  if (styleSel && ['classic', 'clean', 'boxed', 'meme'].includes(saved.subStyle)) styleSel.value = saved.subStyle;
+  if (targetChk) targetChk.checked = !!saved.targetMb;
+  if (targetSel && [10, 50, 500].includes(saved.targetMb)) targetSel.value = String(saved.targetMb);
+
+  function renderText() {
+    const video = format === 'mp4' || format === 'gif';
+    const burn = video && subsChk && subsChk.checked;
+    if ($('grp-substyle')) {
+      $('grp-substyle').classList.toggle('hidden', !burn);
+      $('grp-substyle').classList.toggle('flex', !!burn);
+    }
+    document.querySelectorAll('[data-subpos]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.subpos === subPos)));
+    const style = burn && styleSel ? styleSel.value : 'classic';
+    if (subOverlay) {
+      subOverlay.dataset.style = style;
+      subOverlay.dataset.position = subPos;
+      subOverlay.classList.toggle('above-caption', subPos === 'bottom' && video && !!bottomIn.value.trim());
+    }
+    [['cap-top', topIn], ['cap-bottom', bottomIn]].forEach(([id, input]) => {
+      const t = video ? input.value.trim() : '';
+      $(id).textContent = t;
+      $(id).classList.toggle('hidden', !t);
+    });
+    $('grp-captions').classList.toggle('hidden', !video);
+    $('opt-target').classList.toggle('hidden', !video);
+    const fit = video && targetChk.checked;
+    targetSel.disabled = !fit;
+    $('target-hint').classList.toggle('hidden', !fit);
+    crf.disabled = fit;
+    overlayText = null;
+    updatePlayhead();
+  }
+  if (subsChk) subsChk.addEventListener('change', () => { persist(); renderText(); });
+  if (styleSel) styleSel.addEventListener('change', () => { persist(); renderText(); });
+  document.querySelectorAll('[data-subpos]').forEach((b) => b.addEventListener('click', () => { subPos = b.dataset.subpos; persist(); renderText(); }));
+  [topIn, bottomIn].forEach((el) => el.addEventListener('input', renderText));
+  targetChk.addEventListener('change', () => { persist(); renderText(); updateSummary(); });
+  targetSel.addEventListener('change', () => { persist(); updateSummary(); });
   preset.addEventListener('change', persist);
 
   function persist() {
@@ -608,12 +656,16 @@
     saved.preset = preset.value;
     saved.silent = silentChk ? silentChk.checked : false;
     saved.burnSubs = subsChk ? subsChk.checked : false;
+    if (styleSel) saved.subStyle = styleSel.value;
+    saved.subPosition = typeof subPos === 'string' ? subPos : 'bottom';
+    if (targetChk) saved.targetMb = targetChk.checked ? Number(targetSel.value) : 0;
     try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch (e) { /* private mode */ }
   }
 
   function updateSummary() {
     const bits = [format.toUpperCase(), JC.formatDuration(end - start)];
     if (format === 'mp4' || format === 'gif') bits.push(sizes[Number(sizeSel.value)] ? sizes[Number(sizeSel.value)].label.replace('Original · ', '') : '');
+    if ((format === 'mp4' || format === 'gif') && targetChk && targetChk.checked) bits.push('≤ ' + targetSel.value + ' MB');
     $('summary').textContent = bits.filter(Boolean).join(' · ');
   }
 
@@ -644,6 +696,11 @@
       silent: format === 'mp4' && !!(silentChk && silentChk.checked),
       burn_subs: (format === 'mp4' || format === 'gif') && !!(subsChk && subsChk.checked),
       sub_offset: shift,
+      sub_style: styleSel ? styleSel.value : 'classic',
+      sub_position: subPos,
+      top_text: topIn.value.trim(),
+      bottom_text: bottomIn.value.trim(),
+      target_mb: (format === 'mp4' || format === 'gif') && targetChk.checked ? Number(targetSel.value) : 0,
     };
     $('btn-create').disabled = true;
     try {

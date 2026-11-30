@@ -166,14 +166,35 @@
     });
   }
 
-  JC.getLink = (clip) => JC.api('/api/clips/' + encodeURIComponent(clip.name) + '/link', { method: 'POST' }).then((d) => d.url);
+  // Share (if needed) and resolve with the share info ({url, expires, ...}). expiresDays: optional minimum lifetime.
+  JC.getShare = (clip, expiresDays) => JC.api('/api/clips/' + encodeURIComponent(clip.name) + '/link',
+    { method: 'POST', json: expiresDays == null ? {} : { expires_days: expiresDays } });
+  JC.getLink = (clip, expiresDays) => JC.getShare(clip, expiresDays).then((d) => d.url);
+
+  // Copy a link that may still need to be created. Safari (and Chrome) accept a *promise* in a
+  // ClipboardItem, so the clipboard write starts inside the tap itself and survives the network wait;
+  // a plain writeText after an await is rejected on iOS. Resolves with the URL.
+  JC.copyPendingText = async function (textPromise) {
+    if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write && window.isSecureContext) {
+      const blob = textPromise.then((t) => new Blob([t], { type: 'text/plain' }));
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
+        return { text: await textPromise, copied: true };
+      } catch (e) {
+        if (e && e.name !== 'NotAllowedError' && e.name !== 'DataError' && e.name !== 'TypeError') throw e;
+      }
+    }
+    const text = await textPromise;
+    return { text, copied: await JC.copyText(text) };
+  };
 
   JC.copyLink = function (clip, btn) {
+    const pending = JC.getLink(clip);
     return withBusy(btn, async () => {
       try {
-        const url = await JC.getLink(clip);
-        if (await JC.copyText(url)) JC.toast('Link copied to clipboard', 'success');
-        else window.prompt('Copy this link:', url);
+        const { text, copied } = await JC.copyPendingText(pending);
+        if (copied) JC.toast('Link copied to clipboard', 'success');
+        else window.prompt('Copy this link:', text);
       } catch (e) {
         JC.toast(e.message, 'error');
       }
@@ -206,6 +227,33 @@
     });
   };
 
+  // Star / un-star a clip. Updates every star button for it and the holder's data-fav (for filters).
+  JC.toggleFavorite = async function (clip, btn, holder) {
+    const next = !(holder && holder.dataset.fav === '1');
+    try {
+      const res = await JC.api('/api/clips/' + encodeURIComponent(clip.name), { method: 'PATCH', json: { favorite: next } });
+      JC.setFavoriteUI(clip.name, res.favorite);
+    } catch (e) {
+      JC.toast(e.message, 'error');
+    }
+  };
+  JC.setFavoriteUI = function (name, on) {
+    document.querySelectorAll('[data-clip]').forEach((el) => {
+      let c;
+      try { c = JSON.parse(el.dataset.clip); } catch (e) { return; }
+      if (c.name !== name) return;
+      el.dataset.fav = on ? '1' : '0';
+      el.querySelectorAll('[data-clip-action="favorite"]').forEach((b) => {
+        b.setAttribute('aria-pressed', String(on));
+        b.title = on ? 'Remove from favourites' : 'Add to favourites';
+        const i = b.querySelector('i');
+        if (i) i.className = (on ? 'fas' : 'far') + ' fa-star';
+      });
+      const list = el.parentElement;
+      if (list) list.dispatchEvent(new Event('jc:filter'));
+    });
+  };
+
   JC.deleteClip = async function (clip) {
     const msg = '"' + clip.title + '" will be permanently deleted' + (clip.shared ? ', and its shared link will stop working.' : '.');
     const ok = await JC.confirm(msg, { title: 'Delete clip?', confirmLabel: 'Delete', danger: true });
@@ -231,6 +279,7 @@
     const action = btn.dataset.clipAction;
     if (action === 'share') JC.shareClip(clip, btn);
     else if (action === 'link') JC.copyLink(clip, btn);
+    else if (action === 'favorite') JC.toggleFavorite(clip, btn, holder);
     else if (action === 'delete') {
       JC.deleteClip(clip).then((ok) => {
         if (!ok) return;
@@ -288,10 +337,13 @@
       const run = () => {
         const terms = input.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
         const group = list.dataset.group || '';
+        const favOnly = list.dataset.fav === '1';
+        const tag = list.dataset.tag || '';
         let shown = 0;
         rows.forEach((row) => {
           const name = row.dataset.name;
-          const ok = terms.every((t) => name.includes(t)) && (!group || row.dataset.group === group);
+          const ok = terms.every((t) => name.includes(t)) && (!group || row.dataset.group === group) &&
+            (!favOnly || row.dataset.fav === '1') && (!tag || (row.dataset.tags || '').split('|').includes(tag));
           row.classList.toggle('hidden', !ok);
           if (ok) shown++;
         });

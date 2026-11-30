@@ -1,0 +1,137 @@
+import os
+
+import pytest
+
+from conftest import needs_ffmpeg, wait_for
+from jclipper import captions
+from jclipper import media as ff
+from jclipper.jobs import TARGET_MARGIN, plan_for_target, shrink_for_target
+from test_subtitles import movie, post
+
+
+# ----- caption rendering -----------------------------------------------------------------
+
+def test_classic_without_captions_keeps_the_plain_srt():
+    assert not captions.needs_ass('classic', '', '')
+    assert captions.needs_ass('clean', '', '') and captions.needs_ass('classic', 'TOP', '')
+
+
+def test_build_ass_styles_and_captions():
+    cues = [(0.5, 1.5, 'Hello there.'), (2.0, 3.0, 'General Kenobi!\nYou are a bold one.'), (-3, -1, 'before')]
+    doc = captions.build_ass(cues, 480, 270, 4.0, style='meme', position='bottom',
+                             top_text='when the code works', bottom_text='first try {really}')
+    assert 'PlayResX: 480' in doc and 'PlayResY: 270' in doc
+    assert 'Style: Sub,Anton,30,' in doc  # 11% of 270
+    assert 'Dialogue: 1,0:00:00.00,0:00:05.00,Top,,0,0,0,,WHEN THE CODE WORKS' in doc
+    assert ',Bottom,,0,0,0,,FIRST TRY (REALLY)' in doc  # braces can't start ASS overrides
+    assert 'GENERAL KENOBI!\\NYOU ARE A BOLD ONE.' in doc and 'before' not in doc.lower().split('[events]')[1]
+    # Bottom caption present: subtitle lines move up out of its way.
+    sub = next(line for line in doc.splitlines() if line.startswith('Style: Sub,'))
+    assert int(sub.split(',')[-2]) > round(270 * 0.05)
+
+
+def test_build_ass_boxed_top():
+    doc = captions.build_ass([(0, 1, 'Hi')], 1920, 1080, 1, style='boxed', position='top')
+    sub = next(line for line in doc.splitlines() if line.startswith('Style: Sub,'))
+    fields = sub.split(',')
+    assert fields[1] == 'DejaVu Sans' and fields[15] == '3' and fields[18] == '8'  # opaque box, top centre
+    assert 'Dialogue: 0,0:00:00.00,0:00:01.00,Sub,,0,0,0,,Hi' in doc
+
+
+def test_gif_limits_the_input_duration():
+    """Regression: with an output -t, palettegen never sees the end of input and ffmpeg reads the whole movie."""
+    info = ff.MediaInfo(duration=6000, width=1920, height=1080, fps=24)
+    gif = ff.build_clip_command('/m.mkv', '/o.gif', 60, 5, info, ff.ClipOptions(format='gif'))
+    assert gif.index('-t') < gif.index('-i')
+    mp4 = ff.build_clip_command('/m.mkv', '/o.mp4', 60, 5, info, ff.ClipOptions(format='mp4'))
+    assert mp4.index('-t') > mp4.index('-i')
+
+
+def test_caption_text_is_cleaned():
+    assert captions.clean_caption('  a\n b\tc ') == 'a b c'
+    assert len(captions.clean_caption('x' * 500)) == captions.MAX_CAPTION
+    assert os.path.exists(os.path.join(captions.FONTS_DIR, 'Anton-Regular.ttf'))
+
+
+# ----- size targets ----------------------------------------------------------------------------
+
+def _info(width=1920, height=1080, fps=24, audio=True):
+    info = ff.MediaInfo(duration=6000, width=width, height=height, fps=fps)
+    if audio:
+        info.audio = [ff.AudioStream(index=0, codec='aac', channels=2, language='eng', title='')]
+    return info
+
+
+def test_plan_for_target_bitrate_and_resolution():
+    target = int(10 * 1_000_000 * TARGET_MARGIN)
+    short = plan_for_target(ff.ClipOptions(format='mp4', target_mb=10), _info(), 10, target)
+    assert short.audio_kbps == 128 and 7000 < short.video_kbps < 7500 and short.scale == 1.0
+    # A minute in 10 MB: low bitrate, so the resolution steps down instead of turning to mush.
+    minute = plan_for_target(ff.ClipOptions(format='mp4', target_mb=10), _info(), 60, target)
+    assert minute.video_kbps < 1200 and minute.scale < 1.0
+    # Never upscale, and keep the user's own (smaller) size.
+    small = plan_for_target(ff.ClipOptions(format='mp4', target_mb=50, scale=0.25), _info(), 10, target * 5)
+    assert small.scale == 0.25
+    with pytest.raises(ValueError, match='too long'):
+        plan_for_target(ff.ClipOptions(format='mp4', target_mb=10), _info(), 3 * 3600, target)
+    # GIFs: resolution from a size estimate (no bitrate control); small ones are left alone.
+    gif = plan_for_target(ff.ClipOptions(format='gif', target_mb=10), _info(3840, 2160), 12, target)
+    assert gif.video_kbps == 0 and 0.12 < gif.scale < 0.2
+    assert plan_for_target(ff.ClipOptions(format='gif', scale=0.1, target_mb=10), _info(), 3, target).scale == 0.1
+
+
+def test_shrink_for_target():
+    mp4 = shrink_for_target(ff.ClipOptions(format='mp4', video_kbps=1000), _info(), 10, 9_500_000, 12_000_000, 15)
+    assert mp4.video_kbps < 1000 * 9.5 / 12
+    gif = shrink_for_target(ff.ClipOptions(format='gif', scale=0.5), _info(), 5, 9_500_000, 20_000_000, 15)
+    assert gif.scale < 0.5 and gif.gif_fps < 15
+
+
+# ----- end to end (real ffmpeg + libass) ---------------------------------------------------------
+
+def _run(client, body):
+    r = post(client, '/api/jobs', body)
+    assert r.status_code == 201, r.get_json()
+    jid = r.get_json()['id']
+    return wait_for(lambda: (lambda j: j if j['state'] in ('done', 'failed') else None)(
+        client.get(f'/api/jobs/{jid}').get_json()), timeout=120)
+
+
+@needs_ffmpeg
+def test_captioned_gif_with_meme_subtitles(client, svc):
+    m = movie(svc, 'Test Movie')
+    job = _run(client, dict(media_id=m.id, start='0.4', end='3.4', format='gif', scale=0.5, burn_subs=True,
+                            sub_style='meme', top_text='me explaining', bottom_text='my code'))
+    assert job['state'] == 'done', job
+    name = job['clip']
+    assert '_subs' in name and '_captions' in name and name.endswith('.gif')
+    clip = svc.clips.get(name)
+    assert clip.options['sub_style'] == 'meme' and clip.options['captions']
+    assert 'Anton' not in (job.get('error') or '')
+
+
+@needs_ffmpeg
+def test_mp4_size_target(client, svc):
+    m = movie(svc, 'Test Movie')
+    job = _run(client, dict(media_id=m.id, start='0', end='4', format='mp4', target_mb=10))
+    assert job['state'] == 'done', job
+    name = job['clip']
+    clip = svc.clips.get(name)
+    assert clip.size <= 10 * 1_000_000 * TARGET_MARGIN and clip.options['target_mb'] == 10
+
+
+@needs_ffmpeg
+def test_option_validation(client, svc):
+    m = movie(svc, 'Test Movie')
+    bad = dict(media_id=m.id, start='0', end='2', format='mp4')
+    assert post(client, '/api/jobs', dict(bad, target_mb=7)).status_code == 400
+    assert post(client, '/api/jobs', dict(bad, sub_style='comic sans')).status_code == 400
+    long_body = dict(media_id=m.id, start='0', end='4', format='mp4', target_mb=10)
+    import jclipper.api as api
+    orig = api.plan_for_target
+    api.plan_for_target = lambda *a, **k: (_ for _ in ()).throw(ValueError('4s is too long to fit in 10 MB.'))
+    try:
+        r = post(client, '/api/jobs', long_body)
+        assert r.status_code == 400 and 'too long' in r.get_json()['error']
+    finally:
+        api.plan_for_target = orig

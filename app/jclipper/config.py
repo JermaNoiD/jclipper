@@ -62,7 +62,7 @@ class Config:
     s3_secret: str = ''
     s3_link_format: str = 'presigned'
     s3_public_url: str = ''
-    share_expiry_days: float = 0
+    share_expiry_days: float = 7
 
     bazarr_url: str = ''
     bazarr_api_key: str = ''
@@ -113,7 +113,7 @@ class Config:
             s3_secret=os.getenv('S3_SECRET', ''),
             s3_link_format=os.getenv('S3_LINK_FORMAT', 'presigned').strip().lower() or 'presigned',
             s3_public_url=os.getenv('S3_PUBLIC_URL', '').strip(),
-            share_expiry_days=max(0, _int('SHARE_EXPIRY_DAYS', 0)),
+            share_expiry_days=max(0, _int('SHARE_EXPIRY_DAYS', 7)),
             bazarr_url=os.getenv('BAZARR_URL', '').strip().rstrip('/'),
             bazarr_api_key=os.getenv('BAZARR_API_KEY', '').strip(),
             bazarr_provider=os.getenv('BAZARR_PROVIDER', '').strip().lower(),
