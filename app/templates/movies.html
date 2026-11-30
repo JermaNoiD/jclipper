@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% from '_macros.html' import breadcrumbs, empty_state, media_row with context %}
+{% from '_macros.html' import breadcrumbs, empty_state, media_row, media_head with context %}
 {% block title %}Movies{% endblock %}
 {% block content %}
 <main class="page">
@@ -57,14 +57,6 @@
                     <option value="missing">Missing</option>
                 </select>
             </label>
-            <label class="col-span-2 sm:col-auto">
-                <span class="label text-xs">Sort</span>
-                <select id="f-sort" class="input py-1.5 text-sm sm:w-44">
-                    <option value="title">Title (A–Z)</option>
-                    <option value="year-desc">Newest first</option>
-                    <option value="year-asc">Oldest first</option>
-                </select>
-            </label>
             <button type="button" id="f-reset" class="btn btn-ghost btn-sm col-span-2 hidden sm:col-auto sm:mb-0.5"><i class="fas fa-xmark"></i> Clear filters</button>
         </div>
         <div id="probe-status" class="hidden items-center gap-3 text-xs text-gray-500 dark:text-gray-400">
@@ -74,10 +66,12 @@
         </div>
     </section>
 
+    {% set lib_col = groups | length > 1 %}
     <div class="card mt-4 overflow-hidden">
+        {{ media_head(lib_col=lib_col) }}
         <ul class="list" id="movie-list">
             {% for m in movies %}
-            {{ media_row(m, m.bare_title, 'fa-film', sort=loop.index0) }}
+            {{ media_row(m, m.bare_title, 'fa-film', sort=loop.index0, columns=True, lib_col=lib_col) }}
             {% endfor %}
         </ul>
         <div id="movie-empty" class="hidden">
@@ -99,8 +93,12 @@
     const rows = Array.from(list.children);
     const total = rows.length;
     const groupSeg = $('f-group');
-    const f = Object.assign({ q: '', group: '', year: '', subs: '', sort: 'title' }, JSON.parse(localStorage.getItem(KEY) || '{}'));
+    const f = Object.assign({ q: '', group: '', year: '', subs: '', sort: 'title', dir: 'asc' }, JSON.parse(localStorage.getItem(KEY) || '{}'));
     f.q = '';  // the search box starts empty on each visit
+    // Older versions saved 'year-desc' / 'year-asc' from the sort dropdown.
+    if (f.sort === 'year-desc' || f.sort === 'year-asc') { f.dir = f.sort.slice(5); f.sort = 'year'; }
+    if (!['title', 'year', 'library', 'subs'].includes(f.sort)) f.sort = 'title';
+    if (f.dir !== 'desc') f.dir = 'asc';
 
     const AVAILABLE = ['ready', 'embedded', 'unknown'];
     const subsMatch = {
@@ -117,19 +115,46 @@
         return f.year[0] === 'd' ? Math.floor(y / 10) * 10 === Number(f.year.slice(1)) : y === Number(f.year.slice(1));
     }
 
-    let sorted = 'title';
+    // Sorting: click a header to sort by it, click it again to flip the direction. Rows without a value
+    // (no year) stay at the bottom either way; ties fall back to title order.
+    const head = document.querySelector('[data-sort-head]');
+    const SUB_ORDER = { ready: 0, embedded: 1, unknown: 2, image: 3, none: 4 };
+    const KEYS = {
+        title: () => 0,
+        year: (r) => Number(r.dataset.year) || null,
+        library: (r) => r.dataset.group || null,
+        subs: (r) => SUB_ORDER[r.dataset.state] ?? 5,
+    };
+    let sorted = '';
     function sortRows() {
-        if (sorted === f.sort) return;
-        const by = {
-            title: (a, b) => a.dataset.sort - b.dataset.sort,
-            'year-desc': (a, b) => (Number(b.dataset.year) || 0) - (Number(a.dataset.year) || 0) || a.dataset.sort - b.dataset.sort,
-            'year-asc': (a, b) => (Number(a.dataset.year) || 9999) - (Number(b.dataset.year) || 9999) || a.dataset.sort - b.dataset.sort,
-        }[f.sort];
+        const order = f.sort + ':' + f.dir + (f.sort === 'subs' ? ':' + rows.map((r) => r.dataset.state).join() : '');
+        if (sorted === order) return;
+        const key = KEYS[f.sort], sign = f.dir === 'desc' ? -1 : 1;
+        const by = (a, b) => {
+            if (f.sort === 'title') return sign * (a.dataset.sort - b.dataset.sort);
+            const x = key(a), y = key(b);
+            if (x === null || y === null) return (x === null) - (y === null) || a.dataset.sort - b.dataset.sort;
+            const c = typeof x === 'string' ? x.localeCompare(y) : x - y;
+            return sign * c || a.dataset.sort - b.dataset.sort;
+        };
         const frag = document.createDocumentFragment();
         rows.slice().sort(by).forEach((r) => frag.appendChild(r));
         list.appendChild(frag);
-        sorted = f.sort;
+        sorted = order;
+        head.querySelectorAll('[data-sort-key]').forEach((b) => {
+            const on = b.dataset.sortKey === f.sort;
+            b.setAttribute('aria-pressed', String(on));
+            if (on) b.dataset.dir = f.dir; else delete b.dataset.dir;
+            b.title = on ? (f.dir === 'asc' ? 'Sorted ascending; click for descending' : 'Sorted descending; click for ascending') : 'Sort by ' + b.textContent.trim();
+        });
     }
+    head.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-sort-key]');
+        if (!b) return;
+        if (f.sort === b.dataset.sortKey) f.dir = f.dir === 'asc' ? 'desc' : 'asc';
+        else { f.sort = b.dataset.sortKey; f.dir = 'asc'; }
+        apply();
+    });
 
     function apply() {
         const terms = JC.norm(f.q).split(' ').filter(Boolean);
@@ -148,7 +173,7 @@
         if (missing) parts.push(missing.toLocaleString() + ' without usable subtitles');
         $('movie-summary').textContent = parts.join(' · ');
         $('movie-empty').classList.toggle('hidden', shown > 0);
-        $('f-reset').classList.toggle('hidden', !(f.q || f.group || f.year || f.subs || f.sort !== 'title'));
+        $('f-reset').classList.toggle('hidden', !(f.q || f.group || f.year || f.subs));
         const { q, ...saved } = f;
         localStorage.setItem(KEY, JSON.stringify(saved));
     }
@@ -157,7 +182,6 @@
         $('f-search').value = f.q;
         $('f-year').value = [...$('f-year').options].some((o) => o.value === f.year) ? f.year : (f.year = '');
         $('f-subs').value = f.subs;
-        $('f-sort').value = f.sort;
         if (groupSeg) {
             if (![...groupSeg.children].some((b) => b.dataset.value === f.group)) f.group = '';
             groupSeg.querySelectorAll('[data-value]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.value === f.group)));
@@ -167,7 +191,6 @@
     $('f-search').addEventListener('input', JC.debounce((e) => { f.q = e.target.value; apply(); }, 80));
     $('f-year').addEventListener('change', (e) => { f.year = e.target.value; apply(); });
     $('f-subs').addEventListener('change', (e) => { f.subs = e.target.value; apply(); });
-    $('f-sort').addEventListener('change', (e) => { f.sort = e.target.value; apply(); });
     if (groupSeg) groupSeg.addEventListener('click', (e) => {
         const b = e.target.closest('[data-value]');
         if (!b) return;
@@ -176,7 +199,7 @@
         apply();
     });
     $('f-reset').addEventListener('click', () => {
-        Object.assign(f, { q: '', group: '', year: '', subs: '', sort: 'title' });
+        Object.assign(f, { q: '', group: '', year: '', subs: '' });  // sorting isn't a filter: it stays
         syncControls();
         apply();
     });

@@ -60,6 +60,13 @@
 
   .list { @apply divide-y divide-gray-100 dark:divide-gray-700/70; }
   .list-row { @apply flex items-center gap-3 px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors; }
+  .list-head { @apply flex items-center gap-3 border-b border-gray-200 bg-gray-50 px-4 py-2 dark:border-gray-700 dark:bg-gray-800/60; }
+  .sort-btn { @apply inline-flex shrink-0 items-center gap-1.5 rounded text-left text-xs font-semibold uppercase tracking-wide text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100; }
+  .sort-btn[aria-pressed="true"] { @apply text-gray-900 dark:text-gray-100; }
+  .sort-btn::after { content: '\f0dc'; font: var(--fa-font-solid); @apply text-[10px] opacity-30; }
+  .sort-btn[data-dir="asc"]::after { content: '\f0de'; @apply opacity-100; }
+  .sort-btn[data-dir="desc"]::after { content: '\f0dd'; @apply opacity-100; }
+  .list-row:not([data-state="ready"]) .ready-mark { display: none; }
   .list-row-disabled { @apply opacity-50 cursor-not-allowed hover:bg-transparent dark:hover:bg-transparent; }
 
   .seg { @apply inline-flex rounded-lg bg-gray-100 dark:bg-gray-900 p-1 gap-1; }

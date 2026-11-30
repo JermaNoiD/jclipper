@@ -135,3 +135,34 @@ def test_option_validation(client, svc):
         assert r.status_code == 400 and 'too long' in r.get_json()['error']
     finally:
         api.plan_for_target = orig
+
+
+# ----- colour (HDR tone mapping, BT.709 output) --------------------------------------------------
+
+def test_video_filters_colour():
+    hdr = ff.MediaInfo(width=3840, height=2160, fps=24, color_transfer='smpte2084', color_primaries='bt2020',
+                       color_space='bt2020nc', color_range='tv')
+    chain = ff.video_filters(hdr, 1280, 720)
+    assert chain[0] == 'scale=1280:720:flags=lanczos'  # shrink first: tone mapping is per pixel
+    assert 'zscale=tin=smpte2084:min=bt2020nc:pin=bt2020:rin=tv:t=linear:npl=100' in chain
+    assert 'tonemap=tonemap=hable:desat=0' in chain and chain[-1] == 'format=yuv420p'
+    hlg = ff.video_filters(ff.MediaInfo(width=1920, height=1080, color_transfer='arib-std-b67'))
+    assert hlg[0].startswith('zscale=tin=arib-std-b67')  # no size: no scale step
+    # SDR HD: nothing to do unless resizing; SD (tagged or untagged at SD size): BT.601 -> BT.709.
+    hd = ff.MediaInfo(width=1920, height=1080, color_space='bt709')
+    assert ff.video_filters(hd) == [] and ff.video_filters(hd, 960, 540) == ['scale=960:540:flags=lanczos']
+    sd = ff.video_filters(ff.MediaInfo(width=720, height=480))
+    assert sd == ['scale=iw:ih:flags=lanczos:in_color_matrix=bt601:out_color_matrix=bt709']
+    fit = ff.video_filters(ff.MediaInfo(width=720, height=576, color_space='bt470bg', color_range='pc'), 1280, 720, fit=True)
+    assert fit == ['scale=1280:720:force_original_aspect_ratio=decrease:flags=lanczos:in_color_matrix=bt601'
+                   ':out_color_matrix=bt709:in_range=full:out_range=limited']
+
+
+def test_mp4_output_is_tagged_bt709_and_hdr_tonemapped():
+    info = ff.MediaInfo(duration=6000, width=3840, height=2160, fps=24, color_transfer='smpte2084')
+    cmd = ff.build_clip_command('/m.mkv', '/o.mp4', 60, 5, info, ff.ClipOptions(format='mp4'))
+    assert cmd[cmd.index('-colorspace') + 1] == 'bt709' and cmd[cmd.index('-color_trc') + 1] == 'bt709'
+    assert 'tonemap=' in cmd[cmd.index('-vf') + 1]
+    gif = ff.build_clip_command('/m.mkv', '/o.gif', 60, 5, info, ff.ClipOptions(format='gif', scale=0.25))
+    graph = gif[gif.index('-vf') + 1]
+    assert graph.index('tonemap=') < graph.index('palettegen')  # palette from the tone-mapped colours

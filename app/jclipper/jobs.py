@@ -40,6 +40,11 @@ class Job:
     finished: float = 0.0
     _proc: ff.FFmpegProcess | None = None
     _cancel: bool = False
+    # Supercuts only:
+    segments: list | None = None
+    title: str = ''
+    stem: str = ''
+    sc_opts: object = None
 
     @property
     def duration(self) -> float:
@@ -99,6 +104,18 @@ class JobManager:
         log.info('Job %s queued: %s %s-%s %s', job.id[:8], media.title, start, end, opts.format)
         return job
 
+    def submit_supercut(self, segments: list, title: str, stem: str, opts) -> Job:
+        """One MP4 of `segments` (supercut.Segment) in order."""
+        total = sum(seg.duration for seg in segments)
+        job = Job(id=uuid.uuid4().hex, media=segments[0].media, start=0.0, end=total,
+                  opts=ff.ClipOptions(format='mp4'), segments=segments, title=title, stem=stem, sc_opts=opts)
+        with self._lock:
+            self._prune()
+            self._jobs[job.id] = job
+        threading.Thread(target=self._run, args=(job,), name=f'job-{job.id[:8]}', daemon=True).start()
+        log.info('Job %s queued: supercut of %d lines (%.1fs) %s', job.id[:8], len(segments), total, title)
+        return job
+
     def cancel(self, job_id: str) -> Job | None:
         job = self.get(job_id)
         if not job or job.state in FINISHED:
@@ -127,7 +144,7 @@ class JobManager:
             work_dir = os.path.join(self.config.temp_dir, job.id)
             os.makedirs(work_dir, exist_ok=True)
             try:
-                self._encode(job, work_dir)
+                (self._encode_supercut if job.segments else self._encode)(job, work_dir)
                 job.state = DONE
                 log.info('Job %s done -> %s (%.1fs)', job.id[:8], job.clip_name, time.time() - job.started)
             except ff.Cancelled:
@@ -230,6 +247,98 @@ class JobManager:
         job.progress = 1.0
 
 
+    def _encode_supercut(self, job: Job, work_dir: str) -> None:
+        from . import supercut as sc
+        opts = job.sc_opts
+        width, height = opts.size
+        total = job.duration or 1.0
+        done = 0.0
+        pieces, skipped, logs = [], [], []
+        for i, seg in enumerate(job.segments):
+            if job._cancel:
+                raise ff.Cancelled()
+            out = os.path.join(work_dir, f'part{i:03d}.mkv')  # mkv: holds the PCM intermediate audio
+            try:
+                info = ff.probe(seg.media.path)
+                if not info.has_video:
+                    raise ff.FFmpegError('no video stream')
+                audio = ff.default_audio_index(info, self.config.default_language) if info.audio else None
+                text = self._supercut_text(seg, opts, work_dir, i, width, height)
+                cmd = sc.segment_command(seg.media.path, out, seg.start, seg.duration, info, width, height, audio, text)
+                base = done
+                proc = ff.FFmpegProcess(cmd, seg.duration, lambda p, b=base, d=seg.duration: setattr(job, 'progress', min(0.99, PIECES_SHARE * (b + p * d) / total)),
+                                        log_lines=self.config.ffmpeg_log)
+                job._proc = proc
+                try:
+                    proc.run()
+                finally:
+                    logs.append(f'--- {i + 1}. {seg.media.title} {seg.start:.2f}-{seg.end:.2f}\n{proc.log_text}')
+                if not os.path.exists(out) or os.path.getsize(out) == 0:
+                    raise ff.FFmpegError('empty output')
+                pieces.append(out)
+            except ff.Cancelled:
+                raise
+            except (ff.FFmpegError, OSError) as e:
+                log.warning('Supercut %s: skipping %s %.1f-%.1f: %s', job.id[:8], seg.media.title, seg.start, seg.end, e)
+                skipped.append(seg.media.title)
+            done += seg.duration
+            job.progress = min(0.99, PIECES_SHARE * done / total)
+        job.log = '\n'.join(logs)[-200_000:]
+        if not pieces:
+            raise ff.FFmpegError('None of the lines could be encoded.', job.log)
+        if job._cancel:
+            raise ff.Cancelled()
+        tmp_out = os.path.join(work_dir, 'out.mp4')
+        proc = ff.FFmpegProcess(sc.concat_command(pieces, tmp_out), total,
+                                lambda p: setattr(job, 'progress', min(0.99, PIECES_SHARE + (1 - PIECES_SHARE) * p)),
+                                log_lines=self.config.ffmpeg_log)
+        job._proc = proc
+        try:
+            proc.run()
+        finally:
+            job.log = (job.log + '\n--- join\n' + proc.log_text)[-200_000:]
+        if not os.path.exists(tmp_out) or os.path.getsize(tmp_out) == 0:
+            raise ff.FFmpegError('Joining the lines failed.', proc.log_text)
+        length = ff.probe(tmp_out).duration or total
+        name = self.clips.unique_name(f'{job.stem}_{width}x{height}', 'mp4')
+        meta = {
+            'title': job.title,
+            'media_id': '',
+            'source': '',
+            'start': 0.0,
+            'end': round(length, 3),
+            'format': 'mp4',
+            'resolution': f'{width}x{height}',
+            'flags': ['supercut'],
+            'supercut': {
+                'lines': [{'media_id': seg.media.id, 'title': seg.media.title, 'start': seg.start, 'end': seg.end}
+                          for seg in job.segments],
+                'skipped': skipped,
+            },
+            'options': {'subs': opts.subs, 'labels': opts.labels},
+        }
+        self.clips.add(tmp_out, name, meta, log_text=job.log)
+        job.clip_name = name
+        job.progress = 1.0
+        if skipped:
+            job.error = f'Skipped {len(skipped)} line(s) that could not be read: ' + ', '.join(sorted(set(skipped)))
+
+    def _supercut_text(self, seg, opts, work_dir, i, width, height) -> str | None:
+        """The .ass for one supercut piece: its subtitle lines and/or the source's title."""
+        cues = []
+        if opts.subs and seg.media.srt:
+            shifted = os.path.join(work_dir, f'part{i:03d}.srt')
+            write_shifted_srt(seg.media.srt, -seg.start, shifted)
+            cues = [(c.start.total_seconds(), c.end.total_seconds(), clean_cue_text(c.content))
+                    for c in srt.parse(read_text(shifted), ignore_errors=True)]
+        label = seg.label if opts.labels else ''
+        if not cues and not label:
+            return None
+        path = os.path.join(work_dir, f'part{i:03d}.ass')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(build_ass(cues, width, height, seg.duration, 'clean', 'bottom', label=label))
+        return path
+
     def _text_track(self, media, job, opts, work_dir, width, height, burn, captions) -> str | None:
         """The subtitle file for the burn-in filter: the plain .srt (classic look) or a styled .ass."""
         if not burn and not captions:
@@ -248,6 +357,9 @@ class JobManager:
             f.write(build_ass(cues, width, height, job.duration, opts.sub_style, opts.sub_position,
                               opts.top_text, opts.bottom_text))
         return ass_file
+
+
+PIECES_SHARE = 0.8  # of a supercut's progress bar: encoding the pieces; the rest is the join
 
 
 # ----- size targets (Discord upload limits) -----------------------------------------------------

@@ -61,7 +61,8 @@ class PreviewManager:
         gop = ['-g', str(max(1, round((info.fps or 24) / 2))), '-bf', '0']
         aac = ['-c:a', 'aac', '-b:a', '128k', '-ac', '2']
         color = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709']
-        scale = f'scale=-2:{self.config.preview_height},format=yuv420p'
+        # Same colour handling as real clips (HDR tone-mapped), so the preview looks like the result.
+        scale = ','.join(ff.video_filters(info, -2, self.config.preview_height) + ['format=yuv420p'])
         # Always re-encode (never stream-copy): a copied stream starts at the previous
         # keyframe, which would shift the preview against the real clip timeline.
         if not info.has_video:

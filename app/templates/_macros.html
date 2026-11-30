@@ -68,8 +68,10 @@
 {% macro sub_state(m) -%}{{ 'ready' if m.has_srt else m.sub_state }}{%- endmacro %}
 
 {# One movie/episode row. The whole row links to the subtitles page (which also explains
-   missing subtitles); the Bazarr button sits above the stretched link. #}
-{% macro media_row(m, label, icon, sort=0) -%}
+   missing subtitles); the Bazarr button sits above the stretched link.
+   columns=True (Movies): fixed-width columns on wider screens so they line up under sortable headers
+   (media_head); lib_col adds the Library column. #}
+{% macro media_row(m, label, icon, sort=0, columns=False, lib_col=False) -%}
 {% set state = sub_state(m) %}
 <li class="list-row relative" data-id="{{ m.id }}" data-state="{{ state }}" data-name="{{ (label ~ ' ' ~ m.title ~ ' ' ~ m.group) | lower }}"
     data-group="{{ m.group }}" data-year="{{ m.year or '' }}" data-sort="{{ sort }}">
@@ -83,6 +85,14 @@
             <span data-badge>{{ sub_badge(state) }}</span>
         </div>
     </div>
+    {% if columns %}
+    {% if lib_col %}<span class="hidden w-24 shrink-0 sm:block">{% if m.group %}<span class="badge capitalize">{{ m.group }}</span>{% endif %}</span>{% endif %}
+    <span class="hidden w-40 shrink-0 sm:block"><span class="hint ready-mark"><i class="fas fa-check mr-1 text-green-600 dark:text-green-500"></i>Ready</span><span data-badge>{{ sub_badge(state) }}</span></span>
+    <span class="shrink-0 empty:hidden sm:w-20 sm:justify-end sm:empty:flex sm:[&:not(:empty)]:flex" data-find-slot>
+        {%- if bazarr_enabled and state in ('image', 'none') %}<button type="button" class="btn btn-secondary btn-sm relative z-10 shrink-0" data-find data-media-id="{{ m.id }}" title="Ask Bazarr to download subtitles" aria-label="Find subtitles with Bazarr"><i class="fas fa-magnifying-glass"></i><span class="hidden sm:inline"> Find</span></button>{% endif -%}
+    </span>
+    <span class="hint hidden w-12 shrink-0 text-right tabular-nums sm:inline">{{ m.year or '' }}</span>
+    {% else %}
     <span class="hidden shrink-0 items-center gap-2 sm:flex" data-find-anchor>
         {% if m.group %}<span class="badge capitalize">{{ m.group }}</span>{% endif %}
         <span data-badge>{{ sub_badge(state) }}</span>
@@ -91,6 +101,22 @@
     <button type="button" class="btn btn-secondary btn-sm relative z-10 shrink-0" data-find data-media-id="{{ m.id }}" title="Ask Bazarr to download subtitles" aria-label="Find subtitles with Bazarr"><i class="fas fa-magnifying-glass"></i><span class="hidden sm:inline"> Find</span></button>
     {% endif %}
     {% if m.year %}<span class="hint hidden w-10 shrink-0 text-right tabular-nums sm:inline">{{ m.year }}</span>{% endif %}
-    <i class="fas fa-chevron-right shrink-0 text-xs text-gray-400"></i>
+    {% endif %}
+    <i class="fas fa-chevron-right w-3 shrink-0 text-center text-xs text-gray-400"></i>
 </li>
+{%- endmacro %}
+
+
+{# Sortable column headers for media_row(columns=True). Clicking a header sorts by it; clicking again flips
+   the direction. On phones the rows put the details on a second line, so the headers just sit in a row. #}
+{% macro media_head(lib_col=False) -%}
+<div class="list-head" role="toolbar" aria-label="Sort" data-sort-head>
+    <span class="hidden w-4 shrink-0 sm:block" aria-hidden="true"></span>
+    <button type="button" class="sort-btn flex-1" data-sort-key="title">Title</button>
+    {% if lib_col %}<button type="button" class="sort-btn sm:w-24" data-sort-key="library">Library</button>{% endif %}
+    <button type="button" class="sort-btn sm:w-40" data-sort-key="subs">Subtitles</button>
+    <span class="hidden w-20 shrink-0 sm:block" aria-hidden="true"></span>
+    <button type="button" class="sort-btn sm:w-12 sm:justify-end" data-sort-key="year">Year</button>
+    <span class="hidden w-3 shrink-0 sm:block" aria-hidden="true"></span>
+</div>
 {%- endmacro %}

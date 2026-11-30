@@ -63,6 +63,50 @@ class AudioStream:
         return ' '.join(bits)
 
 
+HDR_TRANSFERS = ('smpte2084', 'arib-std-b67')
+SD_MATRICES = ('smpte170m', 'bt470bg', 'bt601')
+
+# Output colour: everything we encode is SDR BT.709 and says so (untagged files make players guess).
+BT709_TAGS = ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv']
+# The encoder takes colour properties from the frames, so stamp them there too (the CLI flags alone leave
+# transfer/primaries 'unknown' after filters like concat).
+BT709_PARAMS = 'setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv'
+
+
+def video_filters(info: 'MediaInfo', width: int | None = None, height: int | None = None,
+                  fit: bool = False) -> list[str]:
+    """Scale (if a size is given) and convert to SDR BT.709 limited range.
+
+    HDR (PQ/HLG) is tone-mapped: converting it straight to 8-bit gives grey, washed-out colour. SD sources
+    (BT.601 matrix, or untagged at SD size) are converted to the BT.709 matrix the output is tagged with.
+    fit: scale to fit inside width x height keeping the aspect (the caller pads), instead of exactly.
+    """
+    out = []
+    if width and height:
+        size = f'{width}:{height}' + (':force_original_aspect_ratio=decrease' if fit else '')
+    else:
+        size = ''
+    if info.hdr_transfer:
+        if size:
+            out.append(f'scale={size}:flags=lanczos')
+        prim = info.color_primaries if info.color_primaries in ('bt2020', 'bt709') else 'bt2020'
+        matrix = 'bt2020nc' if info.color_space in ('', 'bt2020nc', 'bt2020_ncl') else info.color_space
+        out += [f'zscale=tin={info.hdr_transfer}:min={matrix}:pin={prim}:rin=tv:t=linear:npl=100',
+                'format=gbrpf32le', 'zscale=p=bt709', 'tonemap=tonemap=hable:desat=0',
+                'zscale=t=bt709:m=bt709:r=tv', 'format=yuv420p']
+        return out
+    sd = info.color_space in SD_MATRICES or (not info.color_space and info.height and info.height <= 576)
+    full = info.color_range in ('pc', 'jpeg')
+    if size or sd or full:
+        conv = f'scale={size or "iw:ih"}:flags=lanczos'
+        if sd:
+            conv += ':in_color_matrix=bt601:out_color_matrix=bt709'
+        if full:
+            conv += ':in_range=full:out_range=limited'
+        out.append(conv)
+    return out
+
+
 @dataclass
 class MediaInfo:
     width: int = 0
@@ -71,6 +115,16 @@ class MediaInfo:
     fps: float = 0.0
     video_codec: str = ''
     audio: list[AudioStream] = field(default_factory=list)
+    # Colour (ffprobe names; '' when the file doesn't say)
+    color_transfer: str = ''
+    color_primaries: str = ''
+    color_space: str = ''
+    color_range: str = ''
+
+    @property
+    def hdr_transfer(self) -> str:
+        """'smpte2084' (HDR10/PQ) or 'arib-std-b67' (HLG) for HDR video, else ''."""
+        return self.color_transfer if self.color_transfer in HDR_TRANSFERS else ''
 
     @property
     def has_video(self) -> bool:
@@ -125,6 +179,10 @@ def probe(path: str) -> MediaInfo:
         info.height = int(video.get('height') or 0)
         info.video_codec = (video.get('codec_name') or '').lower()
         info.fps = _parse_rate(video.get('avg_frame_rate')) or _parse_rate(video.get('r_frame_rate'))
+        info.color_transfer = (video.get('color_transfer') or '').lower()
+        info.color_primaries = (video.get('color_primaries') or '').lower()
+        info.color_space = (video.get('color_space') or '').lower()
+        info.color_range = (video.get('color_range') or '').lower()
     audio = [s for s in streams if s.get('codec_type') == 'audio']
     for n, s in enumerate(audio):
         tags = s.get('tags') or {}
@@ -306,9 +364,9 @@ def build_clip_command(source: str, output: str, start: float, duration: float, 
         return cmd + [output]
 
     filters = []
-    if opts.scale < 1.0 and info.has_video:
-        w, h = scaled_size(info, opts.scale)
-        filters.append(f'scale={w}:{h}:flags=lanczos')
+    if info.has_video:
+        w, h = scaled_size(info, opts.scale) if opts.scale < 1.0 else (None, None)
+        filters += video_filters(info, w, h)
     if subtitle_file:
         from .captions import FONTS_DIR
         filters.append(f'subtitles=filename={_escape_filter_path(subtitle_file)}:fontsdir={_escape_filter_path(FONTS_DIR)}')
@@ -319,7 +377,7 @@ def build_clip_command(source: str, output: str, start: float, duration: float, 
         return cmd + ['-map', '0:v:0', '-an', '-vf', graph, '-loop', '0', output]
 
     # mp4
-    filters.append('format=yuv420p')
+    filters += ['format=yuv420p', BT709_PARAMS]
     cmd += ['-map', '0:v:0']
     if opts.silent or not info.audio:
         cmd += ['-an']
@@ -330,7 +388,8 @@ def build_clip_command(source: str, output: str, start: float, duration: float, 
         rate = ['-b:v', f'{k}k', '-maxrate', f'{int(k * 1.25)}k', '-bufsize', f'{k * 2}k']
     else:
         rate = ['-crf', str(opts.crf)]
-    cmd += ['-vf', ','.join(filters), '-c:v', 'libx264', *rate, '-preset', opts.preset, '-movflags', '+faststart']
+    cmd += ['-vf', ','.join(filters), '-c:v', 'libx264', *rate, '-preset', opts.preset, *BT709_TAGS,
+            '-movflags', '+faststart']
     return cmd + [output]
 
 

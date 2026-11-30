@@ -126,6 +126,11 @@ def test_movies_page_filters_and_states(client, svc):
     html = client.get('/movies').get_data(as_text=True)
     assert 'id="f-year"' in html and 'value="y2018"' in html and 'value="d2010"' in html
     assert 'id="f-subs"' in html
+    # Sorting is by column headers now, not a dropdown.
+    assert 'id="f-sort"' not in html and 'data-sort-head' in html
+    for key in ('title', 'subs', 'year'):
+        assert f'data-sort-key="{key}"' in html
+    assert 'data-find-slot' in html
     assert 'data-state="embedded"' in html and 'data-state="none"' in html and 'data-state="ready"' in html
     assert 'data-find data-media-id' not in html  # no Bazarr configured
     data = client.get('/api/library/subtitles').get_json()

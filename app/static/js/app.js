@@ -421,9 +421,10 @@
     const find = row.querySelector('[data-find]');
     const wantFind = document.body.dataset.bazarr === '1' && (state === 'image' || state === 'none');
     if (find && !wantFind) find.remove();
-    const anchor = row.querySelector('[data-find-anchor]');
+    const slot = row.querySelector('[data-find-slot]');  // fixed column (Movies), else right after the badges
+    const anchor = slot || row.querySelector('[data-find-anchor]');
     if (!find && wantFind && anchor) {
-      anchor.insertAdjacentHTML('afterend', '<button type="button" class="btn btn-secondary btn-sm relative z-10 shrink-0" data-find data-media-id="' +
+      anchor.insertAdjacentHTML(slot ? 'beforeend' : 'afterend', '<button type="button" class="btn btn-secondary btn-sm relative z-10 shrink-0" data-find data-media-id="' +
         row.dataset.id + '" title="Ask Bazarr to download subtitles" aria-label="Find subtitles with Bazarr"><i class="fas fa-magnifying-glass"></i><span class="hidden sm:inline"> Find</span></button>');
     }
   };

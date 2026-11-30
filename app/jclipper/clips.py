@@ -32,6 +32,7 @@ class Clip:
     s3: dict = field(default_factory=dict)
     favorite: bool = False
     tags: tuple = ()
+    supercut: dict = field(default_factory=dict)  # {'lines': [{media_id, title, start, end}], 'skipped': [...]}
 
     @property
     def duration(self) -> float | None:
@@ -150,6 +151,7 @@ class ClipStore:
             s3=meta.get('s3') or {},
             favorite=bool(meta.get('favorite')),
             tags=tuple(meta.get('tags') or ()),
+            supercut=meta.get('supercut') or {},
         )
 
     def list(self) -> list[Clip]:

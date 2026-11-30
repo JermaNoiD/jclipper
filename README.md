@@ -44,12 +44,14 @@ All configuration lives in `.env` (loaded via `env_file`). Key values:
 ### 1. Find a quote, or pick a movie or episode
 **Search** (in the menu, on the home page, and on the Movies and TV Shows pages) finds a line across your whole library: all movies, or all TV episodes. You don't need the exact wording: typos, contractions (`youre`, `you're`, `you are`) and missing words still match, and a quote split over two subtitle lines is found too. Results are grouped by title with timestamps; pick a line to open it already selected, or **Clip** to go straight to the editor. The home page also lists the titles you clipped from recently (**Jump back in**).
 
+**Supercut**: on a search with two or more matches, the **Supercut** button stitches the matching lines into one MP4: each line in turn, with a short pad around it, letterboxed to the same size (480p, 720p or 1080p). Untick lines you don't want, choose the order (as listed, oldest or newest first, or shuffled), and optionally burn in the line and each source's title. Up to 60 lines, within `MAX_CLIP_SECONDS` in total. The supercut shows up under Clips, with its list of lines linking back to the editor.
+
 The search index is built in the background after each scan; the first build reads every subtitle file (a few minutes for a large library), later scans only read new or changed ones. Videos whose subtitles are only embedded in the file become searchable once they've been opened once (or extracted with **Read them now**). Subtitles fetched through Bazarr are picked up automatically.
 
 #### Browsing
 Choose **Movies** or **TV Shows** (Show → Season → Episode). The library is scanned at startup; use **Rescan library** on the home page after adding media.
 
-The Movies page filters by library folder, **year** (single years or whole decades), and **subtitle availability**, and sorts by title or year. Season pages filter by subtitle availability too. Filters are remembered.
+The Movies page filters by library folder, **year** (single years or whole decades), and **subtitle availability**, and sorts by title, library, subtitle availability or year: click a column header to sort by it, and click it again to reverse. Season pages filter by subtitle availability too. Filters are remembered.
 
 #### Where subtitles come from
 1. **An `.srt` next to the video** (`Movie.srt` or `Movie.en.srt`; `DEFAULT_LANGUAGE` is preferred). This matches a Plex-style library layout.

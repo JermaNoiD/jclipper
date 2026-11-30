@@ -34,6 +34,7 @@ _LOOKS = {
     'meme':    ('Anton', 0.11, 0, 0.009, 0.0, 1, 0x80),
 }
 _CAPTION = ('Anton', 0.14, 0, 0.011, 0.0, 1, 0x80)
+_LABEL = ('DejaVu Sans', 0.036, 1, 0.006, 0.0, 3, 0x60)  # small boxed title, top-left (supercuts)
 
 
 def _style_line(name: str, look: tuple, height: int, alignment: int, margin_v: int, margin_lr: int) -> str:
@@ -68,7 +69,7 @@ def needs_ass(style: str, top_text: str, bottom_text: str) -> bool:
 
 
 def build_ass(cues, width: int, height: int, duration: float, style: str = 'classic', position: str = 'bottom',
-              top_text: str = '', bottom_text: str = '') -> str:
+              top_text: str = '', bottom_text: str = '', label: str = '') -> str:
     """An .ass document for a clip of `duration` seconds. `cues` are (start, end, text), clip-relative."""
     style = style if style in SUB_STYLES else 'classic'
     width, height = max(2, int(width)), max(2, int(height))
@@ -88,9 +89,12 @@ def build_ass(cues, width: int, height: int, duration: float, style: str = 'clas
         _style_line('Sub', _LOOKS[style], height, align, sub_margin, margin_lr),
         _style_line('Top', _CAPTION, height, 8, margin_v, margin_lr),
         _style_line('Bottom', _CAPTION, height, 2, margin_v, margin_lr),
+        _style_line('Label', _LABEL, height, 7, round(height * 0.04), round(width * 0.03)),
         '', '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
     ]
     end_all = _ass_time(duration + 1)
+    if label:
+        lines.append(f'Dialogue: 2,0:00:00.00,{end_all},Label,,0,0,0,,{_ass_text(label)}')
     if top_text:
         lines.append(f'Dialogue: 1,0:00:00.00,{end_all},Top,,0,0,0,,{_ass_text(top_text, upper=True)}')
     if bottom_text:

@@ -19,7 +19,7 @@
             {% if clip.start is not none %}<span class="badge font-mono">{{ clip.start | short_ts }} → {{ clip.end | short_ts }}</span>{% endif %}
             {% if clip.duration %}<span class="badge">{{ clip.duration | duration }}</span>{% endif %}
             {% if clip.resolution %}<span class="badge">{{ clip.resolution }}</span>{% endif %}
-            {% for f in clip.flags %}<span class="badge">{{ 'Silent' if f == 'silent' else 'Subtitles' if f == 'subs' else 'Captions' if f == 'captions' else f }}</span>{% endfor %}
+            {% for f in clip.flags %}<span class="badge">{{ 'Silent' if f == 'silent' else 'Subtitles' if f == 'subs' else 'Captions' if f == 'captions' else 'Supercut' if f == 'supercut' else f }}</span>{% endfor %}
             <span class="badge">{{ clip.size | filesize }}</span>
             {{ share_badge(clip) }}
             <span class="hint" title="{{ clip.created | datetime }}">{{ clip.created | timeago }}</span>
@@ -87,6 +87,23 @@
             </div>
         </div>
     </section>
+    {% endif %}
+
+    {% if clip.supercut.lines %}
+    <details class="card mt-4" open>
+        <summary class="cursor-pointer select-none px-4 py-3 text-sm font-medium"><i class="fas fa-layer-group mr-2 text-gray-400"></i>{{ clip.supercut.lines | length }} lines in this supercut</summary>
+        <ol class="list border-t border-gray-100 dark:border-gray-700">
+            {% for l in clip.supercut.lines %}
+            <li class="flex items-center gap-3 px-4 py-2 text-sm">
+                <span class="hint w-6 shrink-0 text-right tabular-nums">{{ loop.index }}</span>
+                <span class="min-w-0 flex-1 truncate">{{ l.title }}</span>
+                <span class="cue-time shrink-0">{{ l.start | short_ts }}</span>
+                <a href="{{ url_for('views.editor', media_id=l.media_id, start=l.start | timestamp, end=l.end | timestamp) }}" class="btn btn-ghost btn-sm shrink-0" title="Open in the clip editor"><i class="fas fa-scissors"></i><span class="sr-only">Clip</span></a>
+            </li>
+            {% endfor %}
+        </ol>
+        {% if clip.supercut.skipped %}<p class="hint px-4 pb-3">Skipped (couldn't be read): {{ clip.supercut.skipped | unique | join(', ') }}</p>{% endif %}
+    </details>
     {% endif %}
 
     {% if log_text %}

@@ -355,6 +355,53 @@ def _job_json(job) -> dict:
     return data
 
 
+@bp.post('/supercut')
+def create_supercut():
+    """Stitch search hits into one MP4.
+
+    Body: {"query": str, "items": [{"media_id", "start", "end"}, ...] (in play order), "pad": seconds around
+    each line, "height": 480|720|1080, "subs": bool, "labels": bool}.
+    """
+    from . import supercut as sc
+    from .names import slug
+    svc = services()
+    body = _body()
+    items = body.get('items')
+    if not isinstance(items, list) or len(items) < 2:
+        raise ApiError('Pick at least two lines for a supercut.')
+    if len(items) > sc.MAX_LINES:
+        raise ApiError(f'A supercut can have at most {sc.MAX_LINES} lines.')
+    try:
+        pad = min(max(float(body.get('pad', 0.3)), 0.0), sc.MAX_PAD)
+        height = int(body.get('height', 720))
+    except (TypeError, ValueError) as e:
+        raise ApiError('Invalid pad or height.') from e
+    if height not in sc.SIZES:
+        raise ApiError('Size must be 480, 720 or 1080.')
+    segments = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise ApiError('Invalid line.')
+        m = _media(str(item.get('media_id', '')))
+        start, end = _range(item.get('start'), item.get('end'))
+        if end - start > sc.MAX_LINE_SECONDS:
+            raise ApiError(f'Each line can be at most {sc.MAX_LINE_SECONDS:.0f} seconds.')
+        lab = _search_label(svc.library, m)
+        label = (f"{lab['group']} · {lab['title']}" if m.kind == 'episode' and lab['group']
+                 else f"{lab['title']} ({lab['year']})" if lab['year'] else lab['title'])
+        segments.append(sc.Segment(media=m, start=max(0.0, start - pad), end=end + pad, label=label))
+    total = sum(seg.duration for seg in segments)
+    if total > svc.config.max_clip_seconds:
+        raise ApiError(f'That supercut would be {total:.0f}s; clips are limited to {svc.config.max_clip_seconds} '
+                       'seconds (MAX_CLIP_SECONDS). Pick fewer lines.')
+    query = ' '.join(str(body.get('query') or '').split())[:80]
+    title = f'Supercut: “{query}”' if query else 'Supercut'
+    stem = f"Supercut_{slug(query)[:60] or 'lines'}_{len(segments)}_lines"
+    opts = sc.SupercutOptions(height=height, subs=bool(body.get('subs', True)), labels=bool(body.get('labels', True)))
+    job = svc.jobs.submit_supercut(segments, title, stem, opts)
+    return jsonify(_job_json(job)), 201
+
+
 @bp.get('/jobs/<job_id>')
 def get_job(job_id):
     job = services().jobs.get(job_id)

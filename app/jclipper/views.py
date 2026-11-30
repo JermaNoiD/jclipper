@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from flask import Blueprint, abort, current_app, redirect, render_template, request, send_file, url_for
 
 from . import media as ff
+from .supercut import MAX_LINES as SUPERCUT_MAX_LINES
 from . import services
 from .names import parse_timestamp
 from .s3 import SWEEP_INTERVAL, S3Error
@@ -89,7 +90,7 @@ def movies():
 def search():
     kind = request.args.get('kind', 'movies')
     return render_template('search.html', kind=kind if kind in ('movies', 'tv') else 'movies',
-                           query=request.args.get('q', ''))
+                           query=request.args.get('q', ''), max_lines=SUPERCUT_MAX_LINES)
 
 
 @bp.route('/tv')

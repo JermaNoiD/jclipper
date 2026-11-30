@@ -23,7 +23,63 @@
     <div class="mt-2 flex min-h-[1.25rem] flex-wrap items-center gap-x-3 gap-y-1">
         <span id="summary" class="hint"></span>
         <span id="index-status" class="hint hidden items-center gap-2"><i class="fas fa-spinner fa-spin"></i><span data-text></span></span>
+        <button type="button" id="sc-toggle" class="btn btn-secondary btn-sm ml-auto hidden" aria-expanded="false" aria-controls="sc-panel"><i class="fas fa-layer-group"></i> Supercut</button>
     </div>
+
+    <section id="sc-panel" class="card card-body mt-3 hidden space-y-3" aria-label="Supercut">
+        <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+                <h2 class="font-semibold">Supercut</h2>
+                <p class="hint">Every ticked line, one after another, in a single MP4.</p>
+            </div>
+            <div class="flex gap-3 text-sm">
+                <button type="button" class="text-blue-600 hover:underline dark:text-blue-400" data-sc-all>Tick all</button>
+                <button type="button" class="text-blue-600 hover:underline dark:text-blue-400" data-sc-none>Untick all</button>
+            </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-end sm:gap-3">
+            <label>
+                <span class="label text-xs">Order</span>
+                <select id="sc-order" class="input py-1.5 text-sm sm:w-40">
+                    <option value="listed">As listed</option>
+                    {% if kind == 'movies' %}<option value="oldest">Oldest first</option>
+                    <option value="newest">Newest first</option>{% endif %}
+                    <option value="shuffle">Shuffle</option>
+                </select>
+            </label>
+            <label>
+                <span class="label text-xs">Around each line</span>
+                <select id="sc-pad" class="input py-1.5 text-sm sm:w-36">
+                    <option value="0.1">Tight</option>
+                    <option value="0.3" selected>Normal</option>
+                    <option value="0.8">Roomy</option>
+                </select>
+            </label>
+            <label class="col-span-2 sm:col-auto">
+                <span class="label text-xs">Size</span>
+                <span class="seg w-full sm:w-auto" id="sc-size">
+                    <button type="button" class="seg-btn flex-1" data-value="480" aria-pressed="false">480p</button>
+                    <button type="button" class="seg-btn flex-1" data-value="720" aria-pressed="true">720p</button>
+                    <button type="button" class="seg-btn flex-1" data-value="1080" aria-pressed="false">1080p</button>
+                </span>
+            </label>
+        </div>
+        <div class="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+            <label class="flex items-center gap-2"><input type="checkbox" id="sc-subs" checked> Show the line</label>
+            <label class="flex items-center gap-2"><input type="checkbox" id="sc-labels" checked> Show titles</label>
+        </div>
+        <div class="flex flex-wrap items-center gap-3 border-t border-gray-100 pt-3 dark:border-gray-700">
+            <span id="sc-summary" class="hint flex-1"></span>
+            <button type="button" id="sc-go" class="btn btn-primary"><i class="fas fa-wand-magic-sparkles"></i> Make supercut</button>
+        </div>
+        <div id="sc-progress" class="hidden space-y-2">
+            <div class="flex items-center gap-3">
+                <span class="progress flex-1"><span class="progress-bar" style="width:0%" data-bar></span></span>
+                <span class="hint tabular-nums" data-text></span>
+                <button type="button" class="btn btn-ghost btn-sm" data-sc-cancel>Cancel</button>
+            </div>
+        </div>
+    </section>
 
     <div id="results" class="mt-4 space-y-3"></div>
     <div id="state-empty" class="card hidden">{{ empty_state('fa-magnifying-glass', 'No lines match', 'Try fewer words, or the part of the quote you remember best.') }}</div>
@@ -60,6 +116,10 @@
         $('state-empty').classList.toggle('hidden', !q || data.results.length > 0);
         const terms = [...new Set(norm(q).split(' ').filter((t) => t.length > 1))];
         const groups = new Map();
+        flat = [];
+        const fresh = q !== lastQuery;
+        lastQuery = q;
+        if (fresh) picked = new Set(data.results.map(keyOf));  // new search: everything ticked
         data.results.forEach((r) => {
             if (!groups.has(r.id)) groups.set(r.id, { r, hits: [] });
             groups.get(r.id).hits.push(r);
@@ -74,7 +134,9 @@
             const rows = hits.map((h) => {
                 const s = JC.formatTime(h.start), e = JC.formatTime(h.end);
                 const qs = '?q=' + encodeURIComponent(q) + '&start=' + encodeURIComponent(s) + '&end=' + encodeURIComponent(e);
+                const i = flat.push(Object.assign({ year: r.year }, h)) - 1;
                 return '<li class="relative flex items-start gap-3 px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-gray-700/40">' +
+                    '<input type="checkbox" class="sc-check relative z-10 mt-1 hidden h-4 w-4 shrink-0" data-sc-i="' + i + '"' + (picked.has(keyOf(h)) ? ' checked' : '') + ' aria-label="Include in supercut">' +
                     '<span class="cue-time pt-0.5">' + esc(JC.formatTime(h.start, false)) + '</span>' +
                     '<a href="' + base + qs + '" class="min-w-0 flex-1 whitespace-pre-line text-gray-800 after:absolute after:inset-0 dark:text-gray-100">' + highlight(h.text, terms) + '</a>' +
                     '<a href="' + base + '/clip?start=' + encodeURIComponent(s) + '&end=' + encodeURIComponent(e) + '" class="btn btn-ghost btn-sm relative z-10 shrink-0" title="Open in the clip editor"><i class="fas fa-scissors"></i><span class="hidden sm:inline"> Clip</span></a>' +
@@ -85,7 +147,104 @@
                 '<span class="badge">' + plural(hits.length, ['line', 'lines']) + '</span><i class="fas fa-chevron-right text-xs text-gray-400"></i></a>' +
                 '<ul class="list">' + rows + '</ul></section>';
         }).join('');
+        $('sc-toggle').classList.toggle('hidden', data.results.length < 2);
+        if (data.results.length < 2) showSupercut(false);
+        else showSupercut(scOpen);
     }
+
+    // ----- supercut ------------------------------------------------------------------
+    let flat = [], picked = new Set(), lastQuery = null, scOpen = false, scJob = null;
+    const keyOf = (h) => h.id + '|' + h.start;
+    function showSupercut(on) {
+        scOpen = on;
+        $('sc-panel').classList.toggle('hidden', !on);
+        $('sc-toggle').setAttribute('aria-expanded', String(on));
+        document.querySelectorAll('.sc-check').forEach((c) => c.classList.toggle('hidden', !on));
+        scSummary();
+    }
+    function pad() { return Number($('sc-pad').value); }
+    function chosen() { return flat.filter((h) => picked.has(keyOf(h))); }
+    function scSummary() {
+        const lines = chosen();
+        const secs = lines.reduce((t, h) => t + (h.end - h.start) + 2 * pad(), 0);
+        $('sc-summary').textContent = lines.length < 2 ? 'Tick at least two lines.'
+            : plural(lines.length, ['line', 'lines']) + ' · about ' + JC.formatDuration(secs) + (lines.length > {{ max_lines }} ? ' · at most {{ max_lines }} lines' : '');
+        $('sc-go').disabled = !!scJob || lines.length < 2 || lines.length > {{ max_lines }};
+    }
+    function ordered() {
+        const lines = chosen().slice();
+        const order = $('sc-order').value;
+        if (order === 'oldest' || order === 'newest') {
+            const dir = order === 'oldest' ? 1 : -1;
+            lines.sort((a, b) => ((a.year || 9999) - (b.year || 9999)) * (a.year && b.year ? dir : 1));
+        } else if (order === 'shuffle') {
+            for (let i = lines.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [lines[i], lines[j]] = [lines[j], lines[i]]; }
+        }
+        return lines;
+    }
+    $('sc-toggle').addEventListener('click', () => showSupercut(!scOpen));
+    $('results').addEventListener('change', (e) => {
+        const c = e.target.closest('.sc-check');
+        if (!c) return;
+        const key = keyOf(flat[Number(c.dataset.scI)]);
+        if (c.checked) picked.add(key); else picked.delete(key);
+        scSummary();
+    });
+    document.querySelector('[data-sc-all]').addEventListener('click', () => { flat.forEach((h) => picked.add(keyOf(h))); document.querySelectorAll('.sc-check').forEach((c) => { c.checked = true; }); scSummary(); });
+    document.querySelector('[data-sc-none]').addEventListener('click', () => { picked.clear(); document.querySelectorAll('.sc-check').forEach((c) => { c.checked = false; }); scSummary(); });
+    $('sc-pad').addEventListener('change', scSummary);
+    $('sc-size').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-value]');
+        if (b) $('sc-size').querySelectorAll('[data-value]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    });
+    function setProgress(pct, text) {
+        $('sc-progress').classList.toggle('hidden', pct === null);
+        if (pct === null) return;
+        $('sc-progress').querySelector('[data-bar]').style.width = pct + '%';
+        $('sc-progress').querySelector('[data-text]').textContent = text;
+    }
+    $('sc-go').addEventListener('click', async () => {
+        const body = {
+            query: input.value.trim(),
+            items: ordered().map((h) => ({ media_id: h.id, start: h.start, end: h.end })),
+            pad: pad(),
+            height: Number($('sc-size').querySelector('[aria-pressed="true"]').dataset.value),
+            subs: $('sc-subs').checked,
+            labels: $('sc-labels').checked,
+        };
+        try {
+            scJob = (await JC.api('/api/supercut', { method: 'POST', json: body })).id;
+        } catch (e) {
+            JC.toast(e.message, 'error');
+            return;
+        }
+        scSummary();
+        setProgress(0, 'Starting…');
+        while (scJob) {
+            await new Promise((r) => setTimeout(r, 1000));
+            let job;
+            try { job = await JC.api('/api/jobs/' + scJob); } catch (e) { continue; }
+            if (job.state === 'done') {
+                scJob = null;
+                setProgress(null);
+                scSummary();
+                if (job.error) JC.toast(job.error, 'info');
+                window.location.href = job.clip_url;
+                return;
+            }
+            if (job.state === 'failed' || job.state === 'cancelled') {
+                scJob = null;
+                setProgress(null);
+                scSummary();
+                if (job.state === 'failed') JC.toast(job.error || 'The supercut failed.', 'error');
+                return;
+            }
+            setProgress(job.progress, job.state === 'queued' ? 'Waiting…' : Math.round(job.progress) + '%' + (job.eta != null ? ' · ' + JC.formatDuration(job.eta) + ' left' : ''));
+        }
+    });
+    document.querySelector('[data-sc-cancel]').addEventListener('click', async () => {
+        if (scJob) { try { await JC.api('/api/jobs/' + scJob + '/cancel', { method: 'POST' }); } catch (e) { JC.toast(e.message, 'error'); } }
+    });
 
     function showIndex(ix) {
         const st = $('index-status');
