@@ -303,7 +303,7 @@ class Library:
             st = os.stat(media.srt)
         except OSError:
             return []
-        key = (media.srt, st.st_size, int(st.st_mtime))
+        key = (media.srt, st.st_size, st.st_mtime_ns)
         with self._lock:
             cached = self._cue_cache.get(key)
         if cached is not None:

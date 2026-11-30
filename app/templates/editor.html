@@ -13,6 +13,7 @@
     <section class="card overflow-hidden">
         <div class="relative aspect-video bg-black">
             <video id="video" class="h-full w-full" controls playsinline preload="auto"></video>
+            <div id="sub-overlay" class="sub-overlay hidden" aria-hidden="true"></div>
             <div id="preview-overlay" class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 px-6 text-center text-sm text-gray-100">
                 <i id="preview-icon" class="fas fa-spinner fa-spin text-2xl"></i>
                 <p id="preview-text">Preparing preview…</p>
@@ -63,6 +64,7 @@
             <div class="flex flex-wrap items-center gap-3">
                 <button type="button" id="btn-play" class="btn btn-primary"><i class="fas fa-play"></i> <span>Play selection</span></button>
                 <label class="flex items-center gap-2 text-sm"><input type="checkbox" id="chk-loop" checked> Loop</label>
+                {% if media.has_srt %}<label class="flex items-center gap-2 text-sm"><input type="checkbox" id="chk-overlay"> Show subtitles</label>{% endif %}
                 <label class="ml-auto flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
                     Context
                     <select id="sel-pad" class="input w-auto py-1.5 text-sm">
@@ -72,6 +74,44 @@
                     </select>
                 </label>
             </div>
+            {% if media.has_srt %}
+            <details id="grp-timing" class="rounded-lg border border-gray-200 dark:border-gray-700">
+                <summary class="flex cursor-pointer select-none items-center gap-2 px-4 py-2.5 text-sm font-medium">
+                    <i class="fas fa-clock-rotate-left text-gray-400"></i>Subtitle timing
+                    <span id="sync-badge" class="badge badge-amber hidden"></span>
+                    <span class="hint ml-auto font-normal">Lines early or late?</span>
+                </summary>
+                <div class="space-y-4 px-4 pb-4 pt-1">
+                    <div class="space-y-2">
+                        <p class="text-sm font-medium">For this clip</p>
+                        <p class="hint">Turn on <b>Show subtitles</b> and play the preview. Shift the lines until they appear as they're spoken, or let <b>Quick sync</b> match the lines around your selection to the audio (a few seconds; it only shifts them if it finds a clear match). This only affects the clip you're making: the selection moves with the subtitles, and burned-in subtitles use the new timing. Nothing is saved.</p>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <div class="flex items-center gap-1" role="group" aria-label="Shift subtitles">
+                                <button type="button" class="btn btn-secondary btn-sm" data-shift="-1" title="Subtitles 1s earlier">−1s</button>
+                                <button type="button" class="btn btn-secondary btn-sm" data-shift="-0.1" title="Subtitles 0.1s earlier">−0.1s</button>
+                                <span id="sync-offset" class="badge min-w-[5.5rem] justify-center px-3 py-1.5 font-mono text-sm">±0.00s</span>
+                                <button type="button" class="btn btn-secondary btn-sm" data-shift="0.1" title="Subtitles 0.1s later">+0.1s</button>
+                                <button type="button" class="btn btn-secondary btn-sm" data-shift="1" title="Subtitles 1s later">+1s</button>
+                            </div>
+                            {% if quicksync %}<button type="button" id="btn-quicksync" class="btn btn-primary btn-sm"><i class="fas fa-wand-magic-sparkles"></i> Quick sync</button>{% endif %}
+                            <button type="button" id="btn-shift-reset" class="btn btn-ghost btn-sm hidden"><i class="fas fa-rotate-left"></i> Undo</button>
+                        </div>
+                        <p id="sync-status" class="hint"></p>
+                    </div>
+                    {% if bazarr_enabled %}
+                    <div class="space-y-2 border-t border-gray-100 pt-3 dark:border-gray-700">
+                        <p class="text-sm font-medium">Fix the subtitle file (Bazarr)</p>
+                        <p class="hint">{% if external_srt %}<b>Sync file</b> has Bazarr re-time the real subtitle file against the audio; use it when the whole file is early or late (it reads the whole video, so it takes a few minutes). {% endif %}<b>Re-fetch</b> replaces the subtitles{% if config_bazarr_provider %} with a new download from {{ config_bazarr_provider }}{% endif %}; use it when lines are missing or drift apart, which usually means they're for a different edition.</p>
+                        <div class="flex flex-wrap items-center gap-2">
+                            {% if external_srt %}<button type="button" id="btn-bazarr-sync" class="btn btn-secondary btn-sm"><i class="fas fa-arrows-left-right-to-line"></i> Sync file</button>{% endif %}
+                            <button type="button" id="btn-bazarr-refetch" class="btn btn-secondary btn-sm"><i class="fas fa-cloud-arrow-down"></i> Re-fetch subtitles</button>
+                        </div>
+                        <p id="bazarr-status" class="hint"></p>
+                    </div>
+                    {% endif %}
+                </div>
+            </details>
+            {% endif %}
             <p class="hint hidden sm:block"><span class="kbd">Space</span> play/pause · <span class="kbd">I</span> / <span class="kbd">O</span> set start / end at playhead · <span class="kbd">←</span> <span class="kbd">→</span> step 0.1s (Shift: 1s). Need more room? Increase the context.</p>
         </div>
     </section>
@@ -177,6 +217,10 @@
         maxClip: {{ max_clip | tojson }},
         hasSrt: {{ media.has_srt | tojson }},
         defaultAudio: {{ default_audio | tojson }},
+        quickSyncUrl: {{ url_for('api.media_quicksync', media_id=media.id) | tojson }},
+        bazarrSyncUrl: {{ url_for('api.media_bazarr_sync', media_id=media.id) | tojson }},
+        bazarrFetchUrl: {{ url_for('api.media_subtitles_bazarr', media_id=media.id) | tojson }},
+        subtitlesUrl: {{ url_for('api.media_subtitles', media_id=media.id) | tojson }},
         info: { width: {{ info.width }}, height: {{ info.height }}, duration: {{ info.duration | tojson }}, fps: {{ info.fps | round(3) | tojson }}, audioCount: {{ info.audio | length }} },
     };
 </script>

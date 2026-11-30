@@ -7,6 +7,8 @@ from . import media as ff
 from . import services, shares
 from .names import parse_timestamp
 from .s3 import S3Error
+from .bazarr import BazarrError
+from .sync import SyncError
 
 bp = Blueprint('api', __name__, url_prefix='/api')
 
@@ -167,13 +169,71 @@ def subtitles_status_many():
     return jsonify(ready=ready, failed=failed, pending=pending)
 
 
+# ----- subtitle timing: quick sync (this clip only) and Bazarr (the real file) ---------------
+
+def _audio_index(svc, m, body) -> int:
+    try:
+        if 'audio_index' in body:
+            return int(body['audio_index'])
+        return ff.default_audio_index(ff.probe(m.path), svc.config.default_language)
+    except (TypeError, ValueError):
+        raise ApiError('audio_index must be a number.')
+    except ff.FFmpegError as e:
+        raise ApiError(str(e), 409)
+
+
+@bp.post('/media/<media_id>/subtitles/quicksync')
+def media_quicksync(media_id):
+    """Find the subtitle offset around a selection: {"start", "end"[, "audio_index"]}. Nothing is saved."""
+    svc = services()
+    m = _media(media_id)
+    if not m.has_srt:
+        raise ApiError('This video has no subtitles yet.', 409)
+    body = _body()
+    start, end = _range(body.get('start'), body.get('end'))
+    try:
+        duration = ff.probe(m.path).duration
+        task = svc.quicksync.start(m, start, end, _audio_index(svc, m, body), duration)
+    except SyncError as e:
+        raise ApiError(str(e), 409)
+    except ff.FFmpegError as e:
+        raise ApiError(str(e), 409)
+    return jsonify(task.to_dict()), 202
+
+
+@bp.get('/media/<media_id>/subtitles/quicksync')
+def media_quicksync_status(media_id):
+    task = services().quicksync.task(_media(media_id))
+    return jsonify(task.to_dict() if task else None)
+
+
+@bp.post('/media/<media_id>/subtitles/bazarr/sync')
+def media_bazarr_sync(media_id):
+    """Have Bazarr re-time the real .srt next to the video against its audio."""
+    svc = services()
+    if not svc.bazarr.enabled:
+        raise ApiError('Bazarr is not configured (BAZARR_URL, BAZARR_API_KEY).', 404)
+    m = _media(media_id)
+    try:
+        task = svc.bazarr.sync(m, _audio_index(svc, m, _body()))
+    except BazarrError as e:
+        raise ApiError(str(e), 409)
+    return jsonify(task.to_dict()), 202
+
+
+@bp.get('/media/<media_id>/subtitles/bazarr/sync')
+def media_bazarr_sync_status(media_id):
+    task = services().bazarr.sync_task(_media(media_id))
+    return jsonify(task.to_dict() if task else None)
+
+
 @bp.post('/media/<media_id>/subtitles/bazarr')
 def media_subtitles_bazarr(media_id):
     svc = services()
     if not svc.bazarr.enabled:
         raise ApiError('Bazarr is not configured (BAZARR_URL, BAZARR_API_KEY).', 404)
     m = _media(media_id)
-    if m.has_srt:
+    if m.has_srt and not _body().get('replace'):
         raise ApiError('This video already has subtitles.', 409)
     svc.bazarr.fetch(m)
     return jsonify(_subtitle_status(svc, m)), 202
@@ -220,10 +280,13 @@ def _options(body: dict, info: ff.MediaInfo) -> ff.ClipOptions:
         scale = float(body.get('scale', 1.0))
         crf = int(body.get('crf', 23))
         audio_index = int(body.get('audio_index', 0))
+        sub_offset = float(body.get('sub_offset') or 0)
     except (TypeError, ValueError) as e:
         raise ApiError('Invalid numeric option') from e
     if not 0.05 <= scale <= 1.0:
         raise ApiError('Scale must be between 0.05 and 1.0')
+    if not -600 <= sub_offset <= 600:
+        raise ApiError('Subtitle offset must be within ±10 minutes')
     if not 0 <= crf <= 51:
         raise ApiError('CRF must be between 0 and 51')
     if info.audio and not 0 <= audio_index < len(info.audio):
@@ -233,7 +296,8 @@ def _options(body: dict, info: ff.MediaInfo) -> ff.ClipOptions:
         raise ApiError(f'Unknown preset: {preset}')
     silent = bool(body.get('silent')) and fmt == 'mp4'
     return ff.ClipOptions(format=fmt, scale=scale, audio_index=audio_index, crf=crf, preset=preset,
-                          silent=silent, burn_subs=bool(body.get('burn_subs')) and fmt in ff.VIDEO_FORMATS)
+                          silent=silent, burn_subs=bool(body.get('burn_subs')) and fmt in ff.VIDEO_FORMATS,
+                          sub_offset=sub_offset)
 
 
 @bp.post('/jobs')

@@ -56,6 +56,9 @@ class PreviewManager:
         base = ['ffmpeg', '-hide_banner', '-nostdin', '-y']
         inp = ['-ss', f'{start:.3f}', '-i', source, '-t', f'{duration:.3f}', '-map', '0:v:0', '-map', '0:a:0?', '-sn']
         mp4 = ['-f', 'mp4', '-movflags', '+faststart']
+        # A keyframe every ~0.5s: the editor seeks constantly (selection loop, handles, nudges), and
+        # iOS Safari stalls on seeks that have to decode seconds of video from a distant keyframe.
+        gop = ['-g', str(max(1, round((info.fps or 24) / 2))), '-bf', '0']
         aac = ['-c:a', 'aac', '-b:a', '128k', '-ac', '2']
         color = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709']
         scale = f'scale=-2:{self.config.preview_height},format=yuv420p'
@@ -65,8 +68,8 @@ class PreviewManager:
             raise ff.FFmpegError('The source has no video stream.')
         if self.nvenc:
             yield 'gpu', base + ['-hwaccel', 'cuda'] + inp + ['-vf', scale, '-c:v', 'h264_nvenc', '-preset', 'p1',
-                                                                '-cq', '30'] + color + aac + mp4
-        yield 'cpu', base + inp + ['-vf', scale, '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '30'] + color + aac + mp4
+                                                                '-cq', '30'] + gop + color + aac + mp4
+        yield 'cpu', base + inp + ['-vf', scale, '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '30'] + gop + color + aac + mp4
 
     def _render(self, source: str, key: str, start: float, duration: float) -> None:
         dest = self.path(key)

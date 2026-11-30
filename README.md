@@ -62,6 +62,21 @@ For TV shows, **Search all subtitles** finds a quote across every episode of a s
 ### 2. Select the lines
 Search for a quote (Enter / Shift+Enter cycles through matches), click the first line, then click the last line. A single line is a valid clip too. Shift-click extends a selection, Esc clears it. **Continue** opens the editor (the preview starts rendering right away).
 
+#### Subtitles out of sync?
+Open **Subtitle timing** in the clip editor. Nothing changes unless you use it.
+
+**For the clip you're making** (nothing is saved):
+- Turn on **Show subtitles** to see the current line over the preview, and shift the timing (±0.1s / ±1s) until lines appear as they're spoken.
+- Or press **Quick sync**: JClipper reads about 10 minutes of audio around your selection, detects where people are speaking, and finds the shift (up to ±20s) that lines the subtitles up with it. It takes a few seconds. It only shifts the subtitles when both halves of that stretch agree on the answer; otherwise it shows its best guess, which you can apply and check with **Show subtitles**.
+
+Subtitles often drift over a movie (for example from about 4.5s late at the start to on time at the end), so a single offset for the whole file is usually wrong somewhere; that's why quick sync only looks around your clip.
+
+The selection moves with the subtitles (it was picked from their times), and burned-in subtitles use the new timing.
+
+**To fix the subtitle file itself** (needs Bazarr; JClipper never writes to your library):
+- **Sync file**: Bazarr re-times the `.srt` next to the video against its audio, using its own sync. Use it when the whole file is consistently early or late. It reads the whole video, so it can take a few minutes.
+- **Re-fetch subtitles**: Bazarr downloads new subtitles and replaces the file (with `BAZARR_PROVIDER=whisperai`, a Whisper transcription of your exact copy). Use it when lines are missing or drift apart, which usually means the subtitles are for a different edition; no sync can fix that.
+
 ### 3. Trim and choose the output
 - The preview shows your range with some context around it. Drag the yellow handles, type exact times, nudge by ±0.1s, or press **I** / **O** to set start/end at the playhead. Subtitle lines are marked on the timeline. Increase **Context** if you need to reach further.
 - **Format**: MP4 (video + audio), GIF (palette-optimised, defaults to ~480px wide), MP3 or WAV (audio only).

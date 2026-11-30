@@ -191,6 +191,8 @@ def editor(media_id):
         'editor.html', media=m, info=info, start=start, end=end, cues=near,
         crumbs=breadcrumbs_for(m) + [(m.title, url_for('views.subtitles', media_id=m.id))],
         default_audio=ff.default_audio_index(info, svc.config.default_language),
+        quicksync=svc.quicksync.available, bazarr_enabled=svc.bazarr.enabled,
+        external_srt=m.sub_state == 'external', config_bazarr_provider=svc.config.bazarr_provider,
         formats=ff.FORMATS, presets=ff.PRESETS,
         pad=svc.config.preview_pad_seconds, max_clip=svc.config.max_clip_seconds,
         back_url=url_for('views.subtitles', media_id=m.id, start=request.args.get('start'),

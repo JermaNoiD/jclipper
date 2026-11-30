@@ -3,7 +3,9 @@
 @tailwind utilities;
 
 @layer base {
-  html { -webkit-tap-highlight-color: transparent; }
+  html { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  /* No double-tap zoom on iPhone (rapid taps on nudge buttons zoomed the page); pinch zoom still works. */
+  body, a, button, input, select, textarea, label, summary, [role="button"] { touch-action: manipulation; }
   body {
     @apply bg-gray-100 text-gray-900 dark:bg-gray-900 dark:text-gray-100 antialiased min-h-screen flex flex-col;
     padding-left: env(safe-area-inset-left);
@@ -103,6 +105,8 @@
   .timeline-handle { @apply absolute inset-y-0 w-4 -ml-2 z-10 flex items-center justify-center rounded-md bg-amber-400 border border-amber-600 shadow cursor-ew-resize hover:bg-amber-300 touch-none; }
   .timeline-handle::before { content: ''; @apply h-5 w-0.5 rounded bg-amber-800/60; }
   .timeline-playhead { @apply absolute inset-y-0 w-0.5 -ml-px bg-red-500 z-20 pointer-events-none; }
+  /* Current subtitle line over the editor preview */
+  .sub-overlay { @apply pointer-events-none absolute inset-x-4 bottom-12 text-center text-sm sm:text-lg font-semibold leading-snug text-white whitespace-pre-line; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 1px 2px #000; }
   .timeline-cue { @apply absolute bottom-0 h-1.5 bg-gray-400/70 dark:bg-gray-500/70 pointer-events-none; }
 
   .toast { @apply pointer-events-auto flex items-start gap-3 rounded-lg border px-4 py-3 text-sm shadow-lg bg-white border-gray-200 text-gray-800 dark:bg-gray-800 dark:border-gray-700 dark:text-gray-100; }

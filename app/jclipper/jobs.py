@@ -155,7 +155,7 @@ class JobManager:
         subtitle_file = None
         if opts.burn_subs and opts.format in ff.VIDEO_FORMATS and media.srt:
             subtitle_file = os.path.join(work_dir, 'subs.srt')
-            write_shifted_srt(media.srt, -job.start, subtitle_file)
+            write_shifted_srt(media.srt, opts.sub_offset - job.start, subtitle_file)
 
         width = height = None
         if opts.format in ff.VIDEO_FORMATS:

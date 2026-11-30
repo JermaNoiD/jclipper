@@ -267,6 +267,7 @@ class ClipOptions:
     preset: str = 'veryfast'
     silent: bool = False
     burn_subs: bool = False
+    sub_offset: float = 0.0  # temporary timing shift for burned-in subtitles (quick sync / nudges)
 
 
 def _escape_filter_path(path: str) -> str:

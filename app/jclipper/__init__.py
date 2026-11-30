@@ -21,8 +21,9 @@ from .s3 import S3Uploader
 from .subtitles import SubtitleService
 from .bazarr import Bazarr
 from .search import SearchIndex
+from .sync import QuickSync
 
-__version__ = '2.4.0'
+__version__ = '2.5.0'
 
 log = logging.getLogger('jclipper')
 
@@ -38,6 +39,7 @@ class Services:
     subtitles: SubtitleService
     bazarr: Bazarr
     search: SearchIndex
+    quicksync: QuickSync
     nvenc: bool
 
     def rescan_async(self) -> bool:
@@ -111,6 +113,7 @@ def create_app(config: Config | None = None, scan: bool = True) -> Flask:
         subtitles=subtitles,
         bazarr=Bazarr(config, library, subtitles),
         search=SearchIndex(config, library),  # also hooks into scans and subtitle changes
+        quicksync=QuickSync(config, library),
         nvenc=nvenc,
     )
     app.extensions['jclipper'] = svc

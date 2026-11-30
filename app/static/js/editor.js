@@ -82,8 +82,11 @@
     overlay.classList.add('hidden');
     clampToCoverage();
     render();
-    seekTo(start);
-    playSelection(true);
+    // Jump to the selection only once there is video data: iOS Safari can drop (or never finish)
+    // a seek made right at loadedmetadata, and then plays the whole preview from the top.
+    const begin = () => { seekTo(start); playSelection(true); };
+    if (video.readyState >= 3) begin();
+    else video.addEventListener('canplay', begin, { once: true });
   });
   video.addEventListener('error', () => {
     if (video.getAttribute('src')) showOverlay('This browser could not play the preview.', { error: true });
@@ -113,13 +116,14 @@
   const pct = (t, v) => ((t - v.lo) / (v.hi - v.lo)) * 100;
   let cueKey = '';
 
+  let shift = 0;  // unsaved subtitle timing change being previewed (seconds)
   function renderCues(v) {
-    const key = v.lo.toFixed(2) + ':' + v.hi.toFixed(2);
+    const key = v.lo.toFixed(2) + ':' + v.hi.toFixed(2) + ':' + shift;
     if (key === cueKey) return;
     cueKey = key;
-    $('tl-cues').innerHTML = cues.filter((c) => c[1] > v.lo && c[0] < v.hi).map((c) => {
-      const l = Math.max(0, pct(c[0], v));
-      const w = Math.min(100, pct(c[1], v)) - l;
+    $('tl-cues').innerHTML = cues.filter((c) => c[1] + shift > v.lo && c[0] + shift < v.hi).map((c) => {
+      const l = Math.max(0, pct(c[0] + shift, v));
+      const w = Math.min(100, pct(c[1] + shift, v)) - l;
       return '<div class="timeline-cue" style="left:' + l + '%;width:' + w + '%" title="' + JC.escapeHtml(c[2]) + '"></div>';
     }).join('');
   }
@@ -149,6 +153,27 @@
     const v = view();
     const t = video.currentTime + offset;
     $('tl-playhead').style.left = Math.max(0, Math.min(100, pct(t, v))) + '%';
+    updateOverlay(t);
+  }
+
+  // Current subtitle line drawn over the preview (with any unsaved timing shift applied).
+  const subOverlay = $('sub-overlay');
+  const overlayChk = $('chk-overlay');
+  let overlayText = null;
+  function updateOverlay(t) {
+    if (!subOverlay) return;
+    const on = overlayChk && overlayChk.checked && covered;
+    let text = '';
+    if (on) {
+      for (let i = 0; i < cues.length; i++) {
+        if (cues[i][0] + shift > t) break;
+        if (cues[i][1] + shift > t) text = text ? text + '\n' + cues[i][2] : cues[i][2];
+      }
+    }
+    if (text === overlayText) return;
+    overlayText = text;
+    subOverlay.textContent = text;
+    subOverlay.classList.toggle('hidden', !text);
   }
 
   // ===== range edits ==========================================================
@@ -171,11 +196,24 @@
     render();
   }
 
+  let ownSeekAt = 0;  // when the editor itself last seeked (vs. the user scrubbing the native controls)
+  let seekTarget = null;  // pending seek (video time), re-issued if the browser stalls on it
   function seekTo(t) {
     if (!covered) return;
     const vt = t - offset;
-    if (isFinite(vt)) video.currentTime = Math.max(0, Math.min(vt, (video.duration || vt) - 0.01));
+    if (!isFinite(vt)) return;
+    ownSeekAt = performance.now();
+    seekTarget = Math.max(0, Math.min(vt, (video.duration || vt) - 0.01));
+    video.currentTime = seekTarget;
   }
+  video.addEventListener('seeked', () => { seekTarget = null; });
+  // iOS Safari sometimes starts a seek and never finishes it (no 'seeked'); try it again.
+  setInterval(() => {
+    if (seekTarget != null && video.seeking && performance.now() - ownSeekAt > 1000) {
+      ownSeekAt = performance.now();
+      video.currentTime = seekTarget + 0.001;
+    }
+  }, 250);
 
   function commitInput(which) {
     const el = $(which === 'start' ? 'in-start' : 'in-end');
@@ -224,7 +262,7 @@
     e.preventDefault();
     const h = e.target.closest('.timeline-handle');
     drag = h ? (h.id === 'tl-start' ? 'start' : 'end') : 'seek';
-    tl.setPointerCapture(e.pointerId);
+    try { tl.setPointerCapture(e.pointerId); } catch (err) { /* iOS can refuse; moves still reach the timeline */ }
     onDrag(e);
   });
   tl.addEventListener('pointermove', (e) => { if (drag) onDrag(e); });
@@ -269,20 +307,44 @@
     else video.pause();
   }
   playBtn.addEventListener('click', togglePlay);
-  video.addEventListener('timeupdate', () => {
+  // Playhead + selection loop. iOS Safari fires `timeupdate` rarely (or not at all) while playing,
+  // so the loop also runs on every video frame (requestVideoFrameCallback, else requestAnimationFrame).
+  function checkLoop() {
     updatePlayhead();
+    if (video.seeking) return;  // the jump back to the start is still in progress
     const t = video.currentTime + offset;
     if (looping && t >= end) {
       if ($('chk-loop').checked) seekTo(start);
       else { video.pause(); seekTo(end); }
     }
+  }
+  let ticking = false;
+  function tick() {
+    if (video.paused || video.ended) { ticking = false; return; }
+    checkLoop();
+    if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(tick);
+    else requestAnimationFrame(tick);
+  }
+  function startTicking() {
+    if (ticking) return;
+    ticking = true;
+    tick();
+  }
+  video.addEventListener('timeupdate', checkLoop);
+  setInterval(() => { if (!video.paused && !document.hidden) checkLoop(); }, 50);
+  video.addEventListener('playing', startTicking);
+  video.addEventListener('play', () => {
+    startTicking();
+    playBtn.innerHTML = '<i class="fas fa-pause"></i> <span>Pause</span>';
   });
-  video.addEventListener('play', () => { playBtn.innerHTML = '<i class="fas fa-pause"></i> <span>Pause</span>'; });
+  video.addEventListener('seeked', updatePlayhead);
   video.addEventListener('pause', () => { playBtn.innerHTML = '<i class="fas fa-play"></i> <span>Play selection</span>'; });
   video.addEventListener('seeking', () => {
-    // A manual seek outside the selection stops the selection loop.
+    // The user scrubbing outside the selection (native controls) stops the selection loop. Our own
+    // seeks don't count: iOS Safari can land a frame or two before the requested time.
+    if (performance.now() - ownSeekAt < 500) return;
     const t = video.currentTime + offset;
-    if (t < start - 0.05 || t > end + 0.05) looping = false;
+    if (t < start - 0.25 || t > end + 0.25) looping = false;
   });
 
   $('sel-pad').addEventListener('change', () => {
@@ -306,6 +368,168 @@
       seekTo(video.currentTime + offset + by);
     }
   });
+
+  // ===== subtitle timing ======================================================
+  // `shift` is a temporary timing change for this clip only: it moves the overlay, the cue markers
+  // and the selection, and is sent with the clip so burned-in subtitles match. Nothing is saved;
+  // fixing the real subtitle file is Bazarr's job (Sync file / Re-fetch below).
+  const fmtShift = (x) => (Math.abs(x) < 0.005 ? '±0.00' : (x > 0 ? '+' : '−') + Math.abs(x).toFixed(2)) + 's';
+  if (overlayChk) {
+    try { overlayChk.checked = localStorage.getItem('jc:sub-overlay') === '1'; } catch (e) { overlayChk.checked = false; }
+    overlayChk.addEventListener('change', () => {
+      try { localStorage.setItem('jc:sub-overlay', overlayChk.checked ? '1' : '0'); } catch (e) { /* ignore */ }
+      overlayText = null;
+      updatePlayhead();
+    });
+  }
+
+  function renderShift() {
+    if (!$('grp-timing')) return;
+    $('sync-offset').textContent = fmtShift(shift);
+    $('sync-offset').classList.toggle('badge-amber', shift !== 0);
+    $('btn-shift-reset').classList.toggle('hidden', shift === 0);
+    $('sync-badge').classList.toggle('hidden', shift === 0);
+    $('sync-badge').textContent = 'Shifted ' + fmtShift(shift);
+  }
+
+  function setShift(next) {
+    next = Math.round(next * 100) / 100;
+    const d = next - shift;
+    if (!d) return;
+    shift = next;
+    // The selection was made from the subtitle times, so it moves with the subtitles.
+    setRange(start + d, end + d);
+    seekTo(start);
+    overlayText = null;
+    if (overlayChk && !overlayChk.checked) overlayChk.checked = true;
+    render();
+    renderShift();
+  }
+  document.querySelectorAll('[data-shift]').forEach((b) => b.addEventListener('click', () => {
+    setShift(shift + Number(b.dataset.shift));
+    $('sync-status').textContent = '';
+  }));
+  if ($('btn-shift-reset')) $('btn-shift-reset').addEventListener('click', () => {
+    setShift(0);
+    $('sync-status').textContent = '';
+  });
+
+  // Poll a background task until it finishes. `onDone(task)` / `onError(task)`.
+  function follow(url, statusEl, onDone, onError) {
+    let timer = null;
+    const poll = async () => {
+      try {
+        const t = await JC.api(url);
+        if (t && t.state === 'running') {
+          statusEl.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>' + JC.escapeHtml(t.message || 'Working…') + ' · ' + JC.formatDuration(t.elapsed);
+          timer = setTimeout(poll, 1500);
+        } else if (t && t.state === 'done') {
+          onDone(t);
+        } else if (t && t.state === 'error') {
+          onError(t);
+        }
+      } catch (e) {
+        timer = setTimeout(poll, 4000);
+      }
+    };
+    poll();
+    return () => clearTimeout(timer);
+  }
+
+  const audioIndex = () => ($('sel-audio') ? Number($('sel-audio').value) : cfg.defaultAudio);
+
+  if ($('btn-quicksync')) $('btn-quicksync').addEventListener('click', async () => {
+    const btn = $('btn-quicksync');
+    btn.disabled = true;
+    // Sync against the original timing around the lines that were picked.
+    const lo = start - shift, hi = end - shift;
+    try {
+      await JC.api(cfg.quickSyncUrl, { method: 'POST', json: { start: JC.formatTime(lo), end: JC.formatTime(hi), audio_index: audioIndex() } });
+      follow(cfg.quickSyncUrl, $('sync-status'), (t) => {
+        btn.disabled = false;
+        const r = t.result || { offset: 0, confident: false };
+        if (r.confident) {
+          setShift(r.offset);
+          $('sync-status').textContent = t.message;
+          return;
+        }
+        // Not sure: show the best guess and let the user try it (and check it with the overlay).
+        $('sync-status').innerHTML = JC.escapeHtml(t.message) + (r.offset
+          ? ' <button type="button" class="btn btn-secondary btn-sm ml-1" id="btn-apply-guess">Apply ' + fmtShift(r.offset) + ' anyway</button>' : '');
+        const apply = $('btn-apply-guess');
+        if (apply) apply.addEventListener('click', () => { setShift(r.offset); apply.remove(); });
+      }, (t) => {
+        btn.disabled = false;
+        $('sync-status').textContent = t.error;
+      });
+    } catch (e) {
+      btn.disabled = false;
+      $('sync-status').textContent = e.message;
+    }
+  });
+
+  // Bazarr changed the real subtitle file: reload so lines, markers and selection use it.
+  function reloadAfterBazarr(message) {
+    try { sessionStorage.setItem('jc:toast', message); } catch (e) { /* ignore */ }
+    const url = new URL(location.href);
+    url.searchParams.set('start', JC.formatTime(start - shift));
+    url.searchParams.set('end', JC.formatTime(end - shift));
+    location.replace(url);
+  }
+  if ($('btn-bazarr-sync')) $('btn-bazarr-sync').addEventListener('click', async () => {
+    const ok = await JC.confirm('Bazarr will re-time the subtitle file next to the video, matching it to the audio. This changes the file for everything that uses it (Plex, Jellyfin, …).', { title: 'Sync the subtitle file?', confirmLabel: 'Sync file' });
+    if (!ok) return;
+    const btns = [$('btn-bazarr-sync'), $('btn-bazarr-refetch')];
+    btns.forEach((b) => { if (b) b.disabled = true; });
+    try {
+      await JC.api(cfg.bazarrSyncUrl, { method: 'POST', json: { audio_index: audioIndex() } });
+      follow(cfg.bazarrSyncUrl, $('bazarr-status'), (t) => reloadAfterBazarr(t.message), (t) => {
+        btns.forEach((b) => { if (b) b.disabled = false; });
+        $('bazarr-status').textContent = t.error;
+      });
+    } catch (e) {
+      btns.forEach((b) => { if (b) b.disabled = false; });
+      $('bazarr-status').textContent = e.message;
+    }
+  });
+  if ($('btn-bazarr-refetch')) $('btn-bazarr-refetch').addEventListener('click', async () => {
+    const ok = await JC.confirm('Bazarr will download new subtitles and replace the current file next to the video. Whisper transcriptions can take a while; you can leave this page.', { title: 'Re-fetch subtitles?', confirmLabel: 'Re-fetch' });
+    if (!ok) return;
+    const btns = [$('btn-bazarr-sync'), $('btn-bazarr-refetch')];
+    btns.forEach((b) => { if (b) b.disabled = true; });
+    try {
+      await JC.api(cfg.bazarrFetchUrl, { method: 'POST', json: { replace: true } });
+      const taskUrl = cfg.subtitlesUrl;
+      const statusOf = async () => (await JC.api(taskUrl)).task;
+      const poll = async () => {
+        try {
+          const t = await statusOf();
+          if (t && t.state === 'running') {
+            $('bazarr-status').innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>' + JC.escapeHtml(t.message || 'Working…') + ' · ' + JC.formatDuration(t.elapsed);
+            setTimeout(poll, 3000);
+          } else if (t && t.state === 'done') {
+            reloadAfterBazarr('Bazarr replaced the subtitles.');
+          } else if (t && t.state === 'error') {
+            btns.forEach((b) => { if (b) b.disabled = false; });
+            $('bazarr-status').textContent = t.error;
+          } else {
+            setTimeout(poll, 3000);
+          }
+        } catch (e) { setTimeout(poll, 5000); }
+      };
+      poll();
+    } catch (e) {
+      btns.forEach((b) => { if (b) b.disabled = false; });
+      $('bazarr-status').textContent = e.message;
+    }
+  });
+
+  renderShift();
+  (() => {
+    let msg = null;
+    try { msg = sessionStorage.getItem('jc:toast'); sessionStorage.removeItem('jc:toast'); } catch (e) { /* ignore */ }
+    if (msg) JC.toast(msg, 'success');
+  })();
 
   // ===== output settings ======================================================
   const STORE = 'jc:clip-settings';
@@ -419,6 +643,7 @@
       preset: preset.value,
       silent: format === 'mp4' && !!(silentChk && silentChk.checked),
       burn_subs: (format === 'mp4' || format === 'gif') && !!(subsChk && subsChk.checked),
+      sub_offset: shift,
     };
     $('btn-create').disabled = true;
     try {
