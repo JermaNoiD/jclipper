@@ -9,7 +9,7 @@
             <h1 class="page-title">{{ show.name }}</h1>
             <p class="page-subtitle">{{ season.name }} · <span id="ep-count"></span></p>
         </div>
-        <a href="{{ url_for('views.tv_search', show_id=show.id, season=season.id) }}" class="btn btn-primary"><i class="fas fa-magnifying-glass"></i> Search this season</a>
+        <a href="{{ url_for('views.search', kind='tv', show=show.id, season=season.id) }}" class="btn btn-primary"><i class="fas fa-magnifying-glass"></i> Search this season</a>
     </div>
     <div class="flex flex-col gap-2 sm:flex-row">
         <div class="relative flex-1">

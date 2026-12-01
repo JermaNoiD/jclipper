@@ -135,3 +135,37 @@ def test_reindexing_replaces_lines_and_old_layout_is_rebuilt(client, svc, config
     ix.after_scan()
     wait_for(lambda: not ix.building)
     assert any(r['media_id'] == m.id for r in ix.search('movies', 'kill him'))
+
+
+@needs_ffmpeg
+def test_scoped_search_only_returns_those_videos(svc):
+    _index_ready(svc)
+    a = next(m for m in svc.library.movies if m.title.startswith('Test Movie'))
+    b = next(m for m in svc.library.movies if m.title.startswith('Direct Play'))
+    both = {r['media_id'] for r in svc.search.search('movies', 'you are a bold one')}
+    assert {a.id, b.id} <= both
+    assert {r['media_id'] for r in svc.search.search('movies', 'you are a bold one', media_ids=[a.id])} == {a.id}
+    assert svc.search.search('movies', 'you are a bold one', media_ids=[]) == []
+    assert svc.search.search('movies', 'you are a bold one', media_ids=['not-indexed']) == []
+
+
+@needs_ffmpeg
+def test_show_and_season_search(client, svc):
+    _index_ready(svc)
+    wait_for(lambda: svc.search.status('tv')['videos'] >= 1)
+    show = svc.library.shows[0]
+    season = show.seasons[0]
+    data = client.get(f'/api/search?kind=tv&show={show.id}&q=youre+a+bold+one').get_json()
+    assert data['scope'] == {'show': show.id, 'show_name': show.name, 'season': None, 'season_name': None}
+    assert data['results'] and all(r['show_id'] == show.id for r in data['results'])
+    data = client.get(f'/api/search?kind=tv&show={show.id}&season={season.id}&q=kenobi').get_json()
+    assert data['scope']['season_name'] == season.name and data['results']
+    assert data['index']['not_searchable'] == len(data['pending_ids'])
+    assert client.get('/api/search?kind=tv&show=nope&q=x').status_code == 404
+    assert client.get(f'/api/search?kind=tv&show={show.id}&season=nope&q=x').status_code == 404
+    # The old per-show page redirects to the scoped search page.
+    r = client.get(f'/tv/{show.id}/search?season={season.id}')
+    assert r.status_code == 302 and f'show={show.id}' in r.location and f'season={season.id}' in r.location
+    page = client.get(f'/search?kind=tv&show={show.id}&season={season.id}').get_data(as_text=True)
+    assert f'Search {show.name}' in page and 'id="scope-all"' in page and 'id="sc-toggle"' in page
+    assert client.get(f'/tv/{show.id}').get_data(as_text=True).count(f'/search?kind=tv&amp;show={show.id}') == 1

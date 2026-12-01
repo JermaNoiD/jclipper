@@ -54,7 +54,7 @@ def test_pages_render(client, svc):
     movie = by_title(svc, 'Test Movie')
     show = svc.library.shows[0]
     season = show.seasons[0]
-    for url in ['/', '/movies', '/tv', f'/tv/{show.id}', f'/tv/{show.id}/{season.id}', f'/tv/{show.id}/search',
+    for url in ['/', '/movies', '/tv', f'/tv/{show.id}', f'/tv/{show.id}/{season.id}', f'/search?kind=tv&show={show.id}',
                 f'/media/{movie.id}', f'/media/{movie.id}/clip?start=00:00:00,500&end=00:00:03,200', '/clips', '/healthz']:
         r = client.get(url)
         assert r.status_code == 200, url

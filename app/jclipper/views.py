@@ -89,8 +89,14 @@ def movies():
 @bp.route('/search')
 def search():
     kind = request.args.get('kind', 'movies')
-    return render_template('search.html', kind=kind if kind in ('movies', 'tv') else 'movies',
-                           query=request.args.get('q', ''), max_lines=SUPERCUT_MAX_LINES)
+    kind = kind if kind in ('movies', 'tv') else 'movies'
+    # Optional scope (TV): one show, or one season of it.
+    show = services().library.show(request.args.get('show') or '') if kind == 'tv' else None
+    season_id = request.args.get('season') or ''
+    if show and not any(s.id == season_id for s in show.seasons):
+        season_id = ''
+    return render_template('search.html', kind=kind, query=request.args.get('q', ''), max_lines=SUPERCUT_MAX_LINES,
+                           show=show, season_id=season_id)
 
 
 @bp.route('/tv')
@@ -118,29 +124,11 @@ def tv_season(show_id, season_id):
 
 @bp.route('/tv/<show_id>/search')
 def tv_search(show_id):
-    lib = services().library
-    show = lib.show(show_id)
-    if not show:
+    """Old per-show search page: the main Search page now does this (indexed), scoped to the show/season."""
+    if not services().library.show(show_id):
         abort(404)
-    season_id = request.args.get('season')
-    seasons = [s for s in show.seasons if not season_id or s.id == season_id] or show.seasons
-    data = []
-    embedded = []  # episodes whose subtitles are inside the file and not extracted yet
-    for season in seasons:
-        eps = []
-        for ep in season.episodes:
-            if not ep.has_srt and ep.sub_state == 'embedded':
-                embedded.append(ep.id)
-            cues = lib.cues(ep)
-            if cues:
-                eps.append({'id': ep.id, 'label': lib.episode_label(ep),
-                            'cues': [[round(c.start, 3), round(c.end, 3), c.text] for c in cues]})
-        if eps:
-            data.append({'id': season.id, 'name': season.name, 'episodes': eps})
-    back = (url_for('views.tv_season', show_id=show.id, season_id=season_id)
-            if season_id and len(seasons) == 1 else url_for('views.tv_show', show_id=show.id))
-    return render_template('tv_search.html', show=show, data=data, back_url=back, embedded_ids=embedded,
-                           scope=seasons[0].name if season_id and len(seasons) == 1 else 'All seasons')
+    return redirect(url_for('views.search', kind='tv', show=show_id, season=request.args.get('season') or None,
+                            q=request.args.get('q') or None))
 
 
 # ----- clip workflow ----------------------------------------------------------

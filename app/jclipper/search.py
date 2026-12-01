@@ -318,8 +318,31 @@ class SearchIndex:
                 out[lid] = (lid, normalize(text), text, start, end, media_id)
         return out
 
-    def search(self, kind: str, query: str, limit: int = 60) -> list[dict]:
-        """Best-matching lines, one result per (video, spot). kind: 'movies' | 'tv'."""
+    def _scope(self, kind: str, media_ids) -> tuple[str, list]:
+        """SQL condition + params limiting FTS rowids to the lines of `media_ids` (merged rowid ranges)."""
+        ids = list(media_ids)
+        ranges = []
+        for i in range(0, len(ids), 900):
+            chunk = ids[i:i + 900]
+            ranges += self._db.execute(f'SELECT first, last FROM docs WHERE first IS NOT NULL AND media_id IN '
+                                       f'({",".join("?" * len(chunk))})', chunk).fetchall()
+        merged = []
+        for first, last in sorted(ranges):
+            if merged and first <= merged[-1][1] + 1:
+                merged[-1][1] = max(merged[-1][1], last)
+            else:
+                merged.append([first, last])
+        if not merged:
+            return ' AND 0', []
+        if len(merged) > 400:  # too many for one expression (SQLite depth limit): filter by doc instead
+            docs = [d for (d,) in self._db.execute(
+                f'SELECT doc FROM docs WHERE media_id IN ({",".join("?" * len(ids[:900]))})', ids[:900])]
+            return f' AND rowid IN (SELECT id FROM lines_{kind} WHERE doc IN ({",".join("?" * len(docs))}))', docs
+        return ' AND (' + ' OR '.join(['rowid BETWEEN ? AND ?'] * len(merged)) + ')', [v for r in merged for v in r]
+
+    def search(self, kind: str, query: str, limit: int = 60, media_ids=None) -> list[dict]:
+        """Best-matching lines, one result per (video, spot). kind: 'movies' | 'tv'.
+        media_ids: only search these videos (one show, one season)."""
         kind = KINDS.get(kind, kind)
         if kind not in KINDS.values():
             raise ValueError('kind must be movies or tv')
@@ -337,12 +360,13 @@ class SearchIndex:
 
         ids: dict[int, None] = {}
         with self._lock:
+            where, params = self._scope(kind, media_ids) if media_ids is not None else ('', [])
             for expr in exprs:
                 if len(ids) >= CANDIDATES:
                     break
                 try:
-                    found = self._db.execute(f'SELECT rowid FROM {fts} WHERE {fts} MATCH ? ORDER BY rank LIMIT ?',
-                                             (expr, CANDIDATES - len(ids))).fetchall()
+                    found = self._db.execute(f'SELECT rowid FROM {fts} WHERE {fts} MATCH ?{where} ORDER BY rank LIMIT ?',
+                                             (expr, *params, CANDIDATES - len(ids))).fetchall()
                 except sqlite3.OperationalError as e:
                     log.debug('FTS query %r failed: %s', expr, e)
                     continue

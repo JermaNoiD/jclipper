@@ -103,13 +103,32 @@ def search_quotes():
     q = (request.args.get('q') or '').strip()
     if len(q) > 300:
         raise ApiError('That quote is too long.')
+    # Optional scope: one show (?show=), or one season of it (?season=). TV only.
+    scope, scope_ids, pending = None, None, []
+    show_id, season_id = request.args.get('show'), request.args.get('season')
+    if kind == 'tv' and show_id:
+        show = svc.library.show(show_id)
+        if not show:
+            raise ApiError('That show is no longer in the library.', 404)
+        seasons = [s for s in show.seasons if s.id == season_id] if season_id else show.seasons
+        if not seasons:
+            raise ApiError('That season is no longer in the library.', 404)
+        episodes = [ep for s in seasons for ep in s.episodes]
+        scope_ids = [ep.id for ep in episodes]
+        pending = [ep.id for ep in episodes if not ep.has_srt and ep.sub_state == 'embedded']
+        scope = {'show': show.id, 'show_name': show.name, 'season': seasons[0].id if season_id else None,
+                 'season_name': seasons[0].name if season_id else None}
     results = []
-    for hit in svc.search.search(kind, q) if q else []:
+    hits = svc.search.search(kind, q, limit=100 if scope else 60, media_ids=scope_ids) if q else []
+    for hit in hits:
         m = svc.library.get(hit['media_id'])
         if not m:
             continue  # removed since it was indexed
         results.append(dict(hit, **_search_label(svc.library, m), id=m.id, show_id=m.show_id))
-    return jsonify(query=q, kind=kind, results=results, index=svc.search.status(kind))
+    index = svc.search.status(kind)
+    if scope is not None:
+        index['not_searchable'] = len(pending)
+    return jsonify(query=q, kind=kind, results=results, index=index, scope=scope, pending_ids=pending)
 
 
 # ----- subtitles (embedded tracks / Bazarr) --------------------------------------

@@ -6,7 +6,7 @@
     {{ breadcrumbs([('TV Shows', url_for('views.tv'))], show.name) }}
     <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h1 class="page-title">{{ show.name }}</h1>
-        <a href="{{ url_for('views.tv_search', show_id=show.id) }}" class="btn btn-primary"><i class="fas fa-magnifying-glass"></i> Search all subtitles</a>
+        <a href="{{ url_for('views.search', kind='tv', show=show.id) }}" class="btn btn-primary"><i class="fas fa-magnifying-glass"></i> Search all subtitles</a>
     </div>
     <div class="card overflow-hidden">
         <ul class="list">

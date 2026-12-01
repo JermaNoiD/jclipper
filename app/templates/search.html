@@ -1,8 +1,26 @@
 {% extends 'base.html' %}
 {% from '_macros.html' import breadcrumbs, empty_state %}
-{% block title %}Search quotes{% endblock %}
+{% block title %}{{ 'Search · ' ~ show.name if show else 'Search quotes' }}{% endblock %}
 {% block content %}
 <main class="page">
+    {% if show %}
+    {{ breadcrumbs([('TV Shows', url_for('views.tv')), (show.name, url_for('views.tv_show', show_id=show.id))], 'Search') }}
+    <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div>
+            <h1 class="page-title">Search {{ show.name }}</h1>
+            <p class="page-subtitle">Find a line in this show. Close enough is fine: typos, contractions and missing words still match.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+            {% if show.seasons | length > 1 %}
+            <select id="scope-season" class="input w-auto py-1.5 text-sm" aria-label="Season">
+                <option value="">All seasons</option>
+                {% for s in show.seasons %}<option value="{{ s.id }}" {% if s.id == season_id %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+            </select>
+            {% endif %}
+            <a href="{{ url_for('views.search', kind='tv', q=query or None) }}" id="scope-all" class="btn btn-ghost btn-sm"><i class="fas fa-xmark"></i> All TV</a>
+        </div>
+    </div>
+    {% else %}
     {{ breadcrumbs([], 'Search') }}
     <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
@@ -14,6 +32,7 @@
             <a href="{{ url_for('views.search', kind='tv', q=query or None) }}" class="seg-btn" role="tab" aria-pressed="{{ 'true' if kind == 'tv' else 'false' }}" data-kind="tv"><i class="fas fa-tv mr-1.5"></i>TV</a>
         </div>
     </div>
+    {% endif %}
 
     <div class="relative">
         <i class="fas fa-quote-left pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400"></i>
@@ -84,13 +103,19 @@
     <div id="results" class="mt-4 space-y-3"></div>
     <div id="state-empty" class="card hidden">{{ empty_state('fa-magnifying-glass', 'No lines match', 'Try fewer words, or the part of the quote you remember best.') }}</div>
     <div id="state-start" class="card">{{ empty_state('fa-quote-left', 'Type a line you remember', 'Results show the matching line with its timestamp. Pick one to open it with the line selected, or go straight to the clip editor.') }}</div>
-    <p id="not-searchable" class="hint mt-3 hidden"></p>
+    <div id="not-searchable" class="mt-3 hidden flex-wrap items-center gap-x-3 gap-y-2">
+        <p class="hint" data-text></p>
+        <button type="button" class="btn btn-secondary btn-sm hidden" data-read>Read them now</button>
+        <span class="hint tabular-nums" data-progress></span>
+    </div>
 </main>
 {% endblock %}
 {% block scripts %}
 <script>
 (function () {
     const kind = {{ kind | tojson }};
+    const scope = { show: {{ (show.id if show else '') | tojson }}, season: {{ season_id | tojson }} };
+    let pendingIds = [];
     const noun = kind === 'movies' ? ['movie', 'movies'] : ['episode', 'episodes'];
     const $ = (id) => document.getElementById(id);
     const input = $('q');
@@ -126,6 +151,7 @@
         });
         $('summary').textContent = q && data.results.length
             ? plural(data.results.length, ['match', 'matches']) + ' in ' + plural(groups.size, noun) : '';
+        groups.forEach((g) => g.hits.sort((a, b) => a.start - b.start));  // titles by relevance, lines in time order
         box.innerHTML = [...groups.values()].map(({ r, hits }) => {
             const base = '/media/' + encodeURIComponent(r.id);
             const head = kind === 'movies'
@@ -254,7 +280,9 @@
         if (building) st.querySelector('[data-text]').textContent = 'Indexing subtitles: ' + ix.indexed.toLocaleString() + ' of ' + ix.total.toLocaleString() + ' (results may be incomplete)';
         const ns = $('not-searchable');
         ns.classList.toggle('hidden', !ix.not_searchable);
-        ns.textContent = ix.not_searchable ? plural(ix.not_searchable, noun) + ' with subtitles embedded in the video file aren\'t searched until they\'ve been opened once.' : '';
+        ns.classList.toggle('flex', !!ix.not_searchable);
+        ns.querySelector('[data-text]').textContent = ix.not_searchable ? plural(ix.not_searchable, noun) + ' with subtitles embedded in the video file aren\'t searched until they\'ve been ' + (scope.show ? 'read.' : 'opened once.') : '';
+        ns.querySelector('[data-read]').classList.toggle('hidden', !(scope.show && pendingIds.length) || reading);
         return building;
     }
 
@@ -263,15 +291,23 @@
         const my = ++seq;
         const url = new URL(location.href);
         if (q) url.searchParams.set('q', q); else url.searchParams.delete('q');
+        if (scope.season) url.searchParams.set('season', scope.season); else url.searchParams.delete('season');
         history.replaceState(null, '', url);
+        if ($('scope-all')) {
+            const all = new URL($('scope-all').href);
+            if (q) all.searchParams.set('q', q); else all.searchParams.delete('q');
+            $('scope-all').href = all;
+        }
         document.querySelectorAll('[data-kind]').forEach((a) => {
             const u = new URL(a.href);
             if (q) u.searchParams.set('q', q); else u.searchParams.delete('q');
             a.href = u;
         });
         try {
-            const data = await JC.api('/api/search?kind=' + kind + '&q=' + encodeURIComponent(q));
+            const scoped = scope.show ? '&show=' + encodeURIComponent(scope.show) + (scope.season ? '&season=' + encodeURIComponent(scope.season) : '') : '';
+            const data = await JC.api('/api/search?kind=' + kind + scoped + '&q=' + encodeURIComponent(q));
             if (my !== seq) return;  // a newer search finished first
+            pendingIds = data.pending_ids || [];
             render(data);
             if (showIndex(data.index)) setTimeout(() => { if (my === seq) run(); }, 4000);
         } catch (e) {
@@ -279,6 +315,33 @@
         }
     }
     input.addEventListener('input', JC.debounce(run, 250));
+    if ($('scope-season')) $('scope-season').addEventListener('change', (e) => { scope.season = e.target.value; run(); });
+
+    // Scoped to a show: read embedded subtitles of its episodes so they become searchable.
+    let reading = false;
+    const ns = $('not-searchable');
+    ns.querySelector('[data-read]').addEventListener('click', async () => {
+        const ids = pendingIds.slice();
+        reading = true;
+        ns.querySelector('[data-read]').classList.add('hidden');
+        try {
+            await JC.api('/api/subtitles/extract', { method: 'POST', json: { ids } });
+        } catch (e) {
+            reading = false;
+            JC.toast(e.message, 'error');
+            return;
+        }
+        const poll = async () => {
+            let s;
+            try { s = await JC.api('/api/subtitles/status', { method: 'POST', json: { ids } }); } catch (e) { setTimeout(poll, 5000); return; }
+            ns.querySelector('[data-progress]').textContent = s.ready + ' of ' + ids.length + ' read' + (s.failed ? ' · ' + s.failed + ' failed' : '');
+            if (s.pending) { setTimeout(poll, 3000); return; }
+            reading = false;
+            ns.querySelector('[data-progress]').textContent = '';
+            run();  // newly read subtitles are indexed as they're extracted
+        };
+        poll();
+    });
     run();
 })();
 </script>
