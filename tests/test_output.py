@@ -150,12 +150,12 @@ def test_video_filters_colour():
     assert hlg[0].startswith('zscale=tin=arib-std-b67')  # no size: no scale step
     # SDR HD: nothing to do unless resizing; SD (tagged or untagged at SD size): BT.601 -> BT.709.
     hd = ff.MediaInfo(width=1920, height=1080, color_space='bt709')
-    assert ff.video_filters(hd) == [] and ff.video_filters(hd, 960, 540) == ['scale=960:540:flags=lanczos']
+    assert ff.video_filters(hd) == [] and ff.video_filters(hd, 960, 540) == ['scale=960:540:flags=lanczos', 'setsar=1']
     sd = ff.video_filters(ff.MediaInfo(width=720, height=480))
     assert sd == ['scale=iw:ih:flags=lanczos:in_color_matrix=bt601:out_color_matrix=bt709']
     fit = ff.video_filters(ff.MediaInfo(width=720, height=576, color_space='bt470bg', color_range='pc'), 1280, 720, fit=True)
     assert fit == ['scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos:in_color_matrix=bt601'
-                   ':out_color_matrix=bt709:in_range=full:out_range=limited']
+                   ':out_color_matrix=bt709:in_range=full:out_range=limited', 'setsar=1']
 
 
 def test_mp4_output_is_tagged_bt709_and_hdr_tonemapped():
@@ -210,3 +210,44 @@ def test_failed_gpu_encode_falls_back_to_the_cpu(client, svc):
         svc.clips.delete(job['clip'])
     finally:
         svc.jobs.nvenc = False
+
+
+# ----- stretched-pixel (anamorphic) sources -------------------------------------------------
+
+@needs_ffmpeg
+def test_stretched_pixel_sources_come_out_the_right_shape(tmp_path):
+    """PAL DVD-style 716x576 shown at ~16:9 (SAR 45:32, like The IT Crowd S03): GIFs and JPEGs can't
+    carry a pixel aspect ratio, so everything is resampled to square pixels (1006x576)."""
+    import subprocess
+    src = str(tmp_path / 'ana.mkv')
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=716x576:rate=25', '-f', 'lavfi', '-i',
+                    'sine', '-t', '2', '-vf', 'setsar=45/32', '-c:v', 'libx264', '-c:a', 'aac', src], check=True)
+    info = ff.probe(src)
+    assert (info.width, info.height, info.coded_width, round(info.sar, 4)) == (1006, 576, 716, 1.4062)
+    assert ff.scaled_size(info, 0.5) == (502, 288)
+
+    def dims(path):
+        out = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+                              'stream=width,height,sample_aspect_ratio', '-of', 'csv=p=0', path],
+                             capture_output=True, text=True).stdout.strip().split(',')
+        return int(out[0]), int(out[1]), (out[2] if len(out) > 2 else '')
+
+    for fmt, scale, want in (('gif', 1.0, (1006, 576)), ('mp4', 1.0, (1006, 576)), ('mp4', 0.5, (502, 288))):
+        out = str(tmp_path / f'out_{scale}.{fmt}')
+        cmd = ff.build_clip_command(src, out, 0.2, 1.0, info, ff.ClipOptions(format=fmt, scale=scale))
+        subprocess.run(cmd, check=True, capture_output=True)
+        w, h, sar = dims(out)
+        assert (w, h) == want, (fmt, scale, w, h)
+        assert sar in ('', '1:1', 'N/A', '0:1'), sar
+    thumb, poster = str(tmp_path / 't.jpg'), str(tmp_path / 'p.jpg')
+    ff.make_thumbnail(src, thumb, at=0.5)
+    ff.make_poster(src, poster, at=0.5)
+    assert dims(thumb)[:2] == (320, 184) and dims(poster)[:2] == (1006, 576)
+    # Square-pixel and unflagged sources are untouched.
+    plain = str(tmp_path / 'plain.mkv')
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=25', '-t', '1',
+                    '-c:v', 'libx264', plain], check=True)
+    pi = ff.probe(plain)
+    assert (pi.width, pi.sar, pi.anamorphic) == (640, 1.0, False) and ff.SQUARE_PIXELS not in ','.join(ff.video_filters(pi))
+    ff.make_thumbnail(plain, thumb)
+    assert dims(thumb)[:2] == (320, 180)

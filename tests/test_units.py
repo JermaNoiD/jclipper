@@ -89,7 +89,7 @@ def test_mp4_command_keeps_source_framerate_and_maps_audio():
 def test_mp4_silent_and_scaled():
     cmd = cmd_for(format='mp4', silent=True, scale=0.5)
     assert '-an' in cmd and not any(a.startswith('0:a') for a in cmd)
-    assert cmd[cmd.index('-vf') + 1] == 'scale=960:400:flags=lanczos,format=yuv420p,' + ff.BT709_PARAMS
+    assert cmd[cmd.index('-vf') + 1] == 'scale=960:400:flags=lanczos,setsar=1,format=yuv420p,' + ff.BT709_PARAMS
 
 
 def test_audio_index_is_clamped():

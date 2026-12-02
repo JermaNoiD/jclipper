@@ -110,6 +110,11 @@ BT709_TAGS = ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace',
 BT709_PARAMS = 'setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv'
 
 
+# Stretched-pixel ("anamorphic") video, e.g. PAL DVD rips stored at 720x576 but shown at 16:9: resample to
+# square pixels first. GIFs and JPEGs can't carry a pixel aspect ratio, so without this they come out squeezed.
+SQUARE_PIXELS = 'scale=trunc(iw*sar/2)*2:ih:flags=lanczos,setsar=1'
+
+
 def video_filters(info: 'MediaInfo', width: int | None = None, height: int | None = None,
                   fit: bool = False) -> list[str]:
     """Scale (if a size is given) and convert to SDR BT.709 limited range.
@@ -118,7 +123,7 @@ def video_filters(info: 'MediaInfo', width: int | None = None, height: int | Non
     (BT.601 matrix, or untagged at SD size) are converted to the BT.709 matrix the output is tagged with.
     fit: scale to fit inside width x height keeping the aspect (the caller pads), instead of exactly.
     """
-    out = []
+    out = [SQUARE_PIXELS] if info.anamorphic else []
     if width and height:
         # fit: even dimensions, because 4:2:0 video (and zscale's HDR conversion) can't have odd ones
         size = f'{width}:{height}' + (':force_original_aspect_ratio=decrease:force_divisible_by=2' if fit else '')
@@ -127,6 +132,8 @@ def video_filters(info: 'MediaInfo', width: int | None = None, height: int | Non
     if info.hdr_transfer:
         if size:
             out.append(f'scale={size}:flags=lanczos')
+        if size or info.anamorphic:
+            out.append('setsar=1')
         prim = info.color_primaries if info.color_primaries in ('bt2020', 'bt709') else 'bt2020'
         matrix = 'bt2020nc' if info.color_space in ('', 'bt2020nc', 'bt2020_ncl') else info.color_space
         out += [f'zscale=tin={info.hdr_transfer}:min={matrix}:pin={prim}:rin=tv:t=linear:npl=100',
@@ -142,13 +149,18 @@ def video_filters(info: 'MediaInfo', width: int | None = None, height: int | Non
         if full:
             conv += ':in_range=full:out_range=limited'
         out.append(conv)
+    # Rounding to even sizes makes ffmpeg mark pixels very slightly non-square (e.g. 503:502); keep them square.
+    if size or info.anamorphic:
+        out.append('setsar=1')
     return out
 
 
 @dataclass
 class MediaInfo:
-    width: int = 0
+    width: int = 0  # as displayed: stretched-pixel video reports its square-pixel width (see SQUARE_PIXELS)
     height: int = 0
+    sar: float = 1.0  # sample (pixel) aspect ratio; != 1 for stretched-pixel video
+    coded_width: int = 0  # width as stored in the file
     duration: float = 0.0
     fps: float = 0.0
     video_codec: str = ''
@@ -163,6 +175,10 @@ class MediaInfo:
     def hdr_transfer(self) -> str:
         """'smpte2084' (HDR10/PQ) or 'arib-std-b67' (HLG) for HDR video, else ''."""
         return self.color_transfer if self.color_transfer in HDR_TRANSFERS else ''
+
+    @property
+    def anamorphic(self) -> bool:
+        return abs(self.sar - 1.0) > 0.01
 
     @property
     def has_video(self) -> bool:
@@ -213,8 +229,16 @@ def probe(path: str) -> MediaInfo:
     video = next((s for s in streams if s.get('codec_type') == 'video'
                   and not (s.get('disposition') or {}).get('attached_pic')), None)
     if video:
-        info.width = int(video.get('width') or 0)
+        info.width = info.coded_width = int(video.get('width') or 0)
         info.height = int(video.get('height') or 0)
+        num, _, den = str(video.get('sample_aspect_ratio') or '1:1').partition(':')
+        try:
+            sar = int(num) / int(den)
+        except (ValueError, ZeroDivisionError):
+            sar = 1.0  # '0:1' / 'N/A': unknown, treat as square
+        if sar > 0 and abs(sar - 1.0) > 0.01 and info.width:
+            info.sar = sar
+            info.width = int(info.width * sar / 2) * 2  # same rounding as SQUARE_PIXELS
         info.video_codec = (video.get('codec_name') or '').lower()
         info.fps = _parse_rate(video.get('avg_frame_rate')) or _parse_rate(video.get('r_frame_rate'))
         info.color_transfer = (video.get('color_transfer') or '').lower()
@@ -502,7 +526,7 @@ class FFmpegProcess:
 def make_thumbnail(source: str, dest: str, at: float = 0.0, width: int = 320) -> None:
     tmp = dest + '.tmp.jpg'
     cmd = ['ffmpeg', '-hide_banner', '-nostdin', '-y', '-ss', f'{max(0.0, at):.3f}', '-i', source,
-           '-frames:v', '1', '-vf', f'scale={width}:-2', '-q:v', '5', tmp]
+           '-frames:v', '1', '-vf', f'{SQUARE_PIXELS},scale={width}:-2', '-q:v', '5', tmp]
     subprocess.run(cmd, capture_output=True, timeout=60, check=True)
     os.replace(tmp, dest)
 
@@ -516,7 +540,7 @@ def make_poster(source: str, dest: str, audio: bool = False, at: float = 0.0, wi
                'pad=1200:630:0:0:color=#111827,format=yuvj420p', '-frames:v', '1', '-q:v', '3', tmp]
     else:
         cmd = ['ffmpeg', '-hide_banner', '-nostdin', '-y', '-ss', f'{max(0.0, at):.3f}', '-i', source,
-               '-frames:v', '1', '-vf', f"scale='min({width},iw)':-2", '-q:v', '3', tmp]
+               '-frames:v', '1', '-vf', f"{SQUARE_PIXELS},scale='min({width},iw)':-2", '-q:v', '3', tmp]
     subprocess.run(cmd, capture_output=True, timeout=120, check=True)
     os.replace(tmp, dest)
 
