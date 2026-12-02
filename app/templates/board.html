@@ -23,6 +23,8 @@
             <span class="text-gray-500 dark:text-gray-400">Tap to</span>
             <select id="board-action" class="input w-auto py-1.5 text-sm">
                 {% if s3_enabled %}<option value="link">Copy link</option>{% endif %}
+                <option value="play">Play here</option>
+                <option value="sound">Play sound only</option>
                 <option value="share">Share</option>
                 <option value="download">Download</option>
                 <option value="open">Open clip</option>
@@ -42,7 +44,7 @@
 
     <div id="board" class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5"{% if has_favorites %} data-fav="1"{% endif %}>
         {% for clip in clips %}
-        <article class="board-tile group" data-name="{{ (clip.title ~ ' ' ~ clip.tags | join(' ')) | lower }}" data-fav="{{ '1' if clip.favorite else '0' }}" data-tags="{{ clip.tags | join('|') }}" data-clip="{{ clip_data(clip) }}">
+        <article class="board-tile group" data-name="{{ (clip.title ~ ' ' ~ clip.tags | join(' ')) | lower }}" data-fav="{{ '1' if clip.favorite else '0' }}" data-tags="{{ clip.tags | join('|') }}" data-clip="{{ clip_data(clip) }}" data-format="{{ clip.format }}" data-sound="{{ '0' if clip.format == 'gif' or 'silent' in clip.flags else '1' }}">
             <button type="button" class="absolute inset-0 z-0 block w-full" data-board-tap aria-label="{{ clip.title }}">
                 <img src="{{ url_for('views.clip_thumb', name=clip.name) }}" alt="" loading="lazy" class="h-full w-full object-cover" onerror="this.remove()">
                 <span class="board-title">{{ clip.title }}</span>
@@ -50,6 +52,7 @@
             <span class="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-white">{{ clip.format }}</span>
             {{ fav_button(clip, 'absolute right-1.5 top-1.5 z-10 h-8 w-8') }}
             <a href="{{ url_for('views.clip', name=clip.name) }}" data-open class="absolute bottom-1.5 right-1.5 z-10 hidden h-7 w-7 items-center justify-center rounded-full bg-black/55 text-xs text-white group-hover:flex" title="Open clip"><i class="fas fa-up-right-from-square"></i></a>
+            <span class="board-playing" aria-hidden="true"><i class="fas fa-volume-high"></i><span class="board-progress"><span data-progress></span></span></span>
             <span class="board-flash" aria-hidden="true"><i class="fas fa-check mr-1"></i><span data-flash-text>Copied</span></span>
         </article>
         {% endfor %}
@@ -72,6 +75,7 @@
         chips.querySelectorAll('[data-view]').forEach((c) => c.setAttribute('aria-pressed', String(c === chip)));
         board.dataset.fav = chip.dataset.view === 'fav' ? '1' : '';
         board.dataset.tag = chip.dataset.view === 'tag' ? chip.dataset.tag : '';
+        stop();  // the playing tile may be filtered away
         board.dispatchEvent(new Event('jc:filter'));
     });
 
@@ -80,7 +84,8 @@
     const expirySel = document.getElementById('board-expiry');
     const KEY = 'jc:board';
     const HELP = { link: 'Tap a clip to copy its link.', share: 'Tap a clip to share it.',
-                   download: 'Tap a clip to download it.', open: 'Tap a clip to open it.' };
+                   download: 'Tap a clip to download it.', open: 'Tap a clip to open it.',
+                   play: 'Tap a clip to play it here; tap again to stop.', sound: 'Tap a clip to hear it; tap again to stop.' };
     let prefs = {};
     // "Share" means the phone's share sheet. Where files can't be shared (most desktop browsers) it would just
     // copy the link again, so it isn't offered there, as with the Share buttons on the Clips pages.
@@ -98,7 +103,7 @@
         prefs = { action: actionSel.value, expiry: expirySel ? Number(expirySel.value) : null };
         try { localStorage.setItem(KEY, JSON.stringify(prefs)); } catch (e) { /* private mode */ }
     }
-    actionSel.addEventListener('change', applyPrefs);
+    actionSel.addEventListener('change', () => { stop(); applyPrefs(); });
     if (expirySel) expirySel.addEventListener('change', applyPrefs);
     applyPrefs();
 
@@ -112,12 +117,68 @@
         const days = Math.round((expires * 1000 - Date.now()) / 86400000);
         return days <= 1 ? 'expires in 1 day' : 'expires in ' + days + ' days';
     }
+    // ----- playing on the board: one clip at a time; tapping the playing tile (or another) stops it -----
+    let playing = null;  // { tile, el, raf }
+    function stop() {
+        if (!playing) return;
+        const { tile, el, raf } = playing;
+        playing = null;
+        cancelAnimationFrame(raf);
+        el.pause();
+        el.removeAttribute('src');
+        if (el.parentNode) el.remove();
+        tile.classList.remove('playing', 'playing-video');
+    }
+    function play(tile, clip, soundOnly) {
+        const fmt = tile.dataset.format;
+        if (soundOnly && tile.dataset.sound !== '1') { flash(tile, fmt === 'gif' ? 'GIFs have no sound' : 'This clip is silent'); return; }
+        let el;
+        if (!soundOnly && fmt === 'gif') {
+            el = document.createElement('img');  // loops until stopped
+            el.pause = () => {};
+        } else if (!soundOnly && fmt === 'mp4') {
+            el = document.createElement('video');
+            el.playsInline = true;
+            el.setAttribute('playsinline', '');
+        } else {
+            el = new Audio();
+        }
+        el.src = clip.fileUrl;
+        if (el.tagName !== 'AUDIO') {
+            el.className = 'board-media';
+            tile.appendChild(el);
+            tile.classList.add('playing-video');
+        }
+        tile.classList.add('playing');
+        playing = { tile, el, raf: 0 };
+        const bar = tile.querySelector('[data-progress]');
+        bar.style.width = '0%';
+        const tick = () => {  // rAF, not timeupdate: iOS fires timeupdate rarely
+            if (!playing || playing.el !== el) return;
+            if (el.duration) bar.style.width = (100 * el.currentTime / el.duration) + '%';
+            playing.raf = requestAnimationFrame(tick);
+        };
+        if (el.tagName === 'IMG') return;
+        el.addEventListener('ended', () => { if (playing && playing.el === el) stop(); });
+        el.addEventListener('error', () => { if (playing && playing.el === el) { stop(); JC.toast('Could not play this clip.', 'error'); } });
+        const started = el.play();  // inside the tap, so sound is allowed on iOS
+        if (started && started.catch) started.catch((err) => { if (playing && playing.el === el && err.name !== 'AbortError') { stop(); JC.toast(err.message, 'error'); } });
+        tick();
+    }
+
     board.addEventListener('click', async (e) => {
         const btn = e.target.closest('[data-board-tap]');
         if (!btn) return;
         const tile = btn.closest('[data-clip]');
         const clip = JSON.parse(tile.dataset.clip);
         const action = actionSel.value;
+        if (action === 'play' || action === 'sound') {
+            const again = playing && playing.tile === tile;
+            stop();
+            if (!again) play(tile, clip, action === 'sound');
+            return;
+        }
+        stop();
         if (action === 'open') { window.location.href = tile.querySelector('[data-open]').href; return; }
         if (action === 'download') {
             const a = document.createElement('a');

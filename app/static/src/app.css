@@ -118,6 +118,15 @@
   .board-title { @apply absolute inset-x-0 bottom-0 line-clamp-2 bg-gradient-to-t from-black/85 via-black/50 to-transparent px-2 pb-1.5 pt-5 text-left text-xs font-semibold leading-tight text-white; }
   .board-flash { @apply pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-green-600/85 px-2 text-center text-sm leading-tight font-semibold text-white opacity-0 transition-opacity; }
   .board-tile.flashing .board-flash { @apply opacity-100; }
+  /* Playing on the board: video/GIF over the thumbnail, a sound badge and a progress line. */
+  .board-media { @apply pointer-events-none absolute inset-0 z-[5] h-full w-full bg-black object-contain; }
+  .board-playing { @apply pointer-events-none absolute inset-0 z-[6] hidden; }
+  .board-playing > i { @apply absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 animate-pulse rounded-full bg-black/60 p-3 text-lg text-white; }
+  .board-progress { @apply absolute inset-x-0 bottom-0 h-1 bg-white/25; }
+  .board-progress > span { @apply block h-full w-0 bg-blue-500; }
+  .board-tile.playing .board-playing { @apply block; }
+  .board-tile.playing-video .board-playing > i { @apply hidden; }
+  .board-tile.playing { @apply ring-2 ring-blue-500; }
   .board-tile.busy::after { content: ''; @apply absolute inset-0 z-20 animate-pulse bg-white/30; }
   .no-scrollbar { scrollbar-width: none; }
   .no-scrollbar::-webkit-scrollbar { display: none; }

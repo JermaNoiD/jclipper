@@ -54,6 +54,9 @@ def test_favorites_tags_and_filters(client, svc):
     assert 'Reaction board' in board and 'data-board-tap' in board and 'id="board" class="grid' in board
     assert 'id="board-action"' in board and '<option value="download">' in board
     assert 'id="board-expiry"' not in board  # no S3 in this app: no link options
+    # Play on the board: the whole clip, or only its sound (GIFs have none).
+    assert '<option value="play">Play here</option>' in board and '<option value="sound">Play sound only</option>' in board
+    assert 'data-format="mp4" data-sound="1"' in board and 'data-format="gif" data-sound="0"' in board
     assert 'data-fav="1"' in board  # favourites view by default once something is starred
     # Un-starring is stored too.
     assert patch(client, url, {'favorite': False}).get_json()['favorite'] is False
