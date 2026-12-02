@@ -1,19 +1,23 @@
 {% extends 'base.html' %}
-{% from '_macros.html' import empty_state, clip_data, fav_button, filter_bar with context %}
+{% from '_macros.html' import breadcrumbs, search_box, empty_state, clip_data, fav_button, filter_bar with context %}
 {% block title %}Reaction board{% endblock %}
 {% block content %}
 <main class="page-wide">
-    <div class="mb-3 flex flex-wrap items-end justify-between gap-2">
-        <div>
-            <h1 class="page-title">Reaction board</h1>
-            <p class="page-subtitle"><span id="board-help">Tap a clip to share it.</span> <span id="board-count"></span></p>
-        </div>
-        <input type="search" id="board-q" class="search w-full sm:w-64" placeholder="Filter…" autocomplete="off" aria-label="Filter clips" data-search data-target="#board" data-counter="#board-count" data-empty="#board-empty">
+    {# Same layout as the Clips page: title, then a full-width search, then the filter bar. #}
+    {{ breadcrumbs([('Clips', url_for('views.clips'))], 'Reaction board') }}
+    <div class="mb-4">
+        <h1 class="page-title">Reaction board</h1>
+        <p class="page-subtitle"><span id="board-help">Tap a clip to share it.</span> <span id="board-count"></span></p>
     </div>
 
     {% if clips %}
+    {{ search_box('Search clips…', '#board', counter='#board-count', empty='#board-empty') }}
     {# Favourites are shown by default once something is starred; remove the pill to see everything. #}
-    <div class="mb-3">{{ filter_bar(clips, tags, '#board', id='board-filters', default_fav=has_favorites) }}</div>
+    <div class="mb-3 mt-3">
+        {% call filter_bar(clips, tags, '#board', id='board-filters', default_fav=has_favorites) %}
+        <a href="{{ url_for('views.clips') }}" class="ml-auto text-sm text-blue-600 hover:underline dark:text-blue-400"><i class="fas fa-scissors mr-1"></i>All clips</a>
+        {% endcall %}
+    </div>
 
     <div class="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm" id="board-settings">
         <label class="flex items-center gap-2">

@@ -30,7 +30,8 @@ def _file(uploader, obj: dict) -> dict:
 
 def _clip_json(clip) -> dict:
     return {'name': clip.name, 'title': clip.title, 'format': clip.format, 'size': clip.size,
-            'is_audio': clip.is_audio, 'start': clip.start, 'end': clip.end}
+            'is_audio': clip.is_audio, 'start': clip.start, 'end': clip.end,
+            'thumb_version': clip.thumb_version}  # thumbnails are cached a day: a new choice needs a new URL
 
 
 def _expected_keys(uploader, info: dict) -> list[str]:

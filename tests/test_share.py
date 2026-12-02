@@ -458,3 +458,19 @@ def test_new_thumbnail_frame_updates_the_share_poster(s3app):
     page = fake.objects[f'{folder}/clip.html']['body'].decode()
     assert f'content="{url.replace("clip.html", "clip.jpg")}?v=100"' in page  # link apps re-fetch the image
     svc.clips.delete(name)
+
+
+def test_shares_page_thumbnail_follows_a_new_frame(s3app):
+    """Thumbnails are cached a day, so the Shares page links them with the chosen frame's version."""
+    app, fake = s3app
+    client, svc = app.test_client(), app.extensions['jclipper']
+    name = make_clip(client, svc, 'mp4')
+    post(client, f'/api/clips/{name}/share', {'expires_days': 7})
+    prefix = svc.clips.get(name).s3['prefix']
+    poster = fake.objects[f'{prefix}/clip.jpg']['body']
+    assert by_prefix(client)[1][prefix]['clip']['thumb_version'] is None
+    r = post(client, f'/api/clips/{name}/thumbnail', {'at': 2.0}).get_json()
+    assert r['warning'] is None and r['thumb_url'].endswith('?v=2000')
+    assert by_prefix(client)[1][prefix]['clip']['thumb_version'] == 2000
+    assert fake.objects[f'{prefix}/clip.jpg']['body'] != poster  # the S3 poster was replaced too
+    assert "'.jpg' + (e.clip.thumb_version ? '?v='" in client.get('/shares').get_data(as_text=True)

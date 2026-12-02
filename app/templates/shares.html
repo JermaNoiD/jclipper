@@ -139,7 +139,7 @@
     }
     function thumb(e) {
         const poster = e.files.find((f) => f.name === 'clip.jpg' && f.url);
-        if (e.clip && !e.clip.is_audio) return '<img src="/thumbs/' + encodeURIComponent(e.clip.name) + '.jpg" alt="" loading="lazy" class="h-full w-full object-cover" onerror="this.remove()">';
+        if (e.clip && !e.clip.is_audio) return '<img src="/thumbs/' + encodeURIComponent(e.clip.name) + '.jpg' + (e.clip.thumb_version ? '?v=' + encodeURIComponent(e.clip.thumb_version) : '') + '" alt=""" loading="lazy" class="h-full w-full object-cover" onerror="this.remove()">';
         if (poster) return '<img src="' + esc(poster.url) + '" alt="" loading="lazy" class="h-full w-full object-cover" onerror="this.remove()">';
         const icon = e.clip && e.clip.is_audio ? 'fa-music' : e.prefix ? 'fa-folder' : 'fa-file';
         return '<i class="fas ' + icon + ' text-xl text-gray-400"></i>';
