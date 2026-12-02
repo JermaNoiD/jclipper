@@ -221,7 +221,14 @@ def clip_or_404(name: str):
 def clips():
     svc = services()
     clips = svc.clips.list()
-    return render_template('clips.html', clips=clips, tags=svc.clips.all_tags(clips))
+    return render_template('clips.html', clips=clips, tags=svc.clips.all_tags(clips),
+                           jobs=[j.to_dict() for j in svc.jobs.recent(0)])
+
+
+@bp.route('/clips/<name>/card')
+def clip_card(name):
+    """One Clips-page card (the page swaps it in for a finished job's placeholder)."""
+    return render_template('_clip_card.html', clip=clip_or_404(name))
 
 
 @bp.route('/board')

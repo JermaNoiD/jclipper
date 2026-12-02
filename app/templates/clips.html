@@ -27,41 +27,34 @@
         {% for tag, n in tags %}<button type="button" class="chip" aria-pressed="false" data-tag="{{ tag }}"><i class="fas fa-tag mr-1 text-[10px] text-gray-400"></i>{{ tag }} <span class="text-gray-400">{{ n }}</span></button>{% endfor %}
         <a href="{{ url_for('views.board') }}" class="ml-auto text-sm text-blue-600 hover:underline dark:text-blue-400"><i class="fas fa-bolt mr-1"></i>Reaction board</a>
     </div>
+    {% endif %}
 
-    <div id="clip-grid" class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    {# Clips being made show up first as placeholder cards with a progress bar (filled in by the script below). #}
+    <div id="clip-grid" class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3{% if not clips and not jobs %} hidden{% endif %}" data-jobs="{{ jobs | tojson | forceescape }}">
         {% for clip in clips %}
-        <article class="card group relative flex flex-col overflow-hidden" data-name="{{ (clip.title ~ ' ' ~ clip.name ~ ' ' ~ clip.format ~ ' ' ~ clip.tags | join(' ')) | lower }}" data-group="{{ clip.format }}" data-fav="{{ '1' if clip.favorite else '0' }}" data-tags="{{ clip.tags | join('|') }}" data-clip="{{ clip_data(clip) }}">
-            {{ fav_button(clip, 'absolute right-2 top-2 z-10') }}
-            <a href="{{ url_for('views.clip', name=clip.name) }}" class="relative block aspect-video bg-gray-200 dark:bg-gray-900">
-                {% if clip.is_audio %}
-                <div class="flex h-full items-center justify-center text-gray-400"><i class="fas fa-music text-3xl"></i></div>
-                {% else %}
-                <img src="{{ url_for('views.clip_thumb', name=clip.name) }}" alt="" loading="lazy" class="h-full w-full object-cover" onerror="this.remove()">
-                <div class="absolute inset-0 flex items-center justify-center opacity-0 transition group-hover:opacity-100"><i class="fas fa-circle-play text-4xl text-white drop-shadow-lg"></i></div>
-                {% endif %}
-                <span class="absolute left-2 top-2">{{ format_badge(clip.format) }}</span>
-                {% if clip.duration %}<span class="absolute bottom-2 right-2 rounded bg-black/70 px-1.5 py-0.5 font-mono text-[11px] text-white">{{ clip.duration | duration }}</span>{% endif %}
-            </a>
+        {% include '_clip_card.html' %}
+        {% endfor %}
+    </div>
+    {% if clips %}<div id="clip-empty" class="card mt-4 hidden">{{ empty_state('fa-magnifying-glass', 'No clips match') }}</div>{% endif %}
+    <div id="clips-none" class="card{% if clips or jobs %} hidden{% endif %}">{{ empty_state('fa-scissors', 'No clips yet', 'Clips you create show up here.') }}</div>
+    <template id="job-card">
+        <article class="card relative flex flex-col overflow-hidden" data-job>
+            <div class="relative flex aspect-video items-center justify-center bg-gray-200 dark:bg-gray-900">
+                <i class="fas fa-film text-3xl text-gray-400 dark:text-gray-600" data-icon></i>
+                <span class="absolute left-2 top-2" data-badges></span>
+                <span class="absolute bottom-3 right-2 rounded bg-black/70 px-1.5 py-0.5 font-mono text-[11px] text-white" data-length></span>
+                <div class="absolute inset-x-0 bottom-0 h-1.5 bg-black/10 dark:bg-white/10"><div class="h-full w-0 bg-blue-600 transition-[width] duration-700 ease-linear" data-bar></div></div>
+            </div>
             <div class="flex flex-1 flex-col gap-1 p-3">
-                <a href="{{ url_for('views.clip', name=clip.name) }}" class="line-clamp-2 font-medium hover:underline" title="{{ clip.title }}">{{ clip.title }}</a>
-                <div class="flex flex-wrap items-center gap-1">{{ share_badge(clip) }}{% for t in clip.tags %}<button type="button" class="tag" data-tag-link="{{ t }}">{{ t }}</button>{% endfor %}</div>
-                <p class="hint">
-                    {% if clip.start is not none %}<span class="font-mono">{{ clip.start | short_ts }}</span> · {% endif %}{% if clip.resolution %}{{ clip.resolution }} · {% endif %}{{ clip.size | filesize }} · <span title="{{ clip.created | datetime }}">{{ clip.created | timeago }}</span>
-                </p>
+                <p class="line-clamp-2 font-medium" data-title></p>
+                <p class="hint" data-status aria-live="polite"></p>
                 <div class="mt-auto flex items-center gap-1 pt-2">
-                    <a href="{{ url_for('views.clip_file', name=clip.name, download=1) }}" class="btn btn-ghost btn-sm" title="Download"><i class="fas fa-download"></i><span class="sr-only">Download</span></a>
-                    <button type="button" class="btn btn-ghost btn-sm" data-clip-action="share" data-requires-share title="Share"><i class="fas fa-share-nodes"></i><span class="sr-only">Share</span></button>
-                    {% if s3_enabled %}<button type="button" class="btn btn-ghost btn-sm" data-clip-action="link" title="Copy link"><i class="fas fa-link"></i><span class="sr-only">Copy link</span></button>{% endif %}
-                    <button type="button" class="btn btn-ghost btn-sm ml-auto text-red-600 dark:text-red-400" data-clip-action="delete" title="Delete"><i class="fas fa-trash"></i><span class="sr-only">Delete</span></button>
+                    <button type="button" class="btn btn-ghost btn-sm ml-auto text-red-600 dark:text-red-400" data-job-cancel><i class="fas fa-xmark"></i> Cancel</button>
+                    <button type="button" class="btn btn-ghost btn-sm ml-auto hidden" data-job-dismiss><i class="fas fa-xmark"></i> Dismiss</button>
                 </div>
             </div>
         </article>
-        {% endfor %}
-    </div>
-    <div id="clip-empty" class="card mt-4 hidden">{{ empty_state('fa-magnifying-glass', 'No clips match') }}</div>
-    {% else %}
-    <div class="card">{{ empty_state('fa-scissors', 'No clips yet', 'Clips you create show up here.') }}</div>
-    {% endif %}
+    </template>
 </main>
 {% endblock %}
 {% block scripts %}
@@ -101,6 +94,99 @@
             if (t) { e.preventDefault(); setTag(t.dataset.tagLink); window.scrollTo({ top: 0, behavior: 'smooth' }); }
         });
     }
+    // ----- clips being made: placeholder cards that turn into the real card when done -----
+    const tpl = document.getElementById('job-card');
+    const placeholders = new Map();  // job id -> card
+    const BADGE = { mp4: 'badge-blue', gif: 'badge-amber', mp3: 'badge-green', wav: 'badge-green' };
+    function showGrid() {
+        grid.classList.remove('hidden');
+        document.getElementById('clips-none').classList.add('hidden');
+    }
+    function fill(card, job) {
+        card.querySelector('[data-title]').textContent = job.title;
+        card.querySelector('[data-length]').textContent = JC.formatDuration(job.length);
+        const badges = card.querySelector('[data-badges]');
+        badges.textContent = '';
+        const fmt = document.createElement('span');
+        fmt.className = 'badge uppercase ' + (BADGE[job.format] || '');
+        fmt.textContent = job.format;
+        badges.appendChild(fmt);
+        if (job.kind === 'supercut') card.querySelector('[data-icon]').className = 'fas fa-layer-group text-3xl text-gray-400 dark:text-gray-600';
+        const status = card.querySelector('[data-status]');
+        const bar = card.querySelector('[data-bar]');
+        const running = job.state === 'running' || job.state === 'queued';
+        card.querySelector('[data-job-cancel]').classList.toggle('hidden', !running);
+        card.querySelector('[data-job-dismiss]').classList.toggle('hidden', running);
+        if (job.state === 'queued') {
+            status.textContent = 'Waiting for another clip to finish…';
+        } else if (job.state === 'running') {
+            bar.style.width = job.progress + '%';
+            status.textContent = (job.kind === 'supercut' ? 'Making the supercut · ' : 'Encoding · ') + Math.round(job.progress) + '%' +
+                (job.eta != null ? ' · ' + JC.formatDuration(job.eta) + ' left' : '');
+        } else if (job.state === 'failed') {
+            bar.style.width = '100%';
+            bar.className = bar.className.replace('bg-blue-600', 'bg-red-600');
+            status.className = 'text-sm text-red-600 dark:text-red-400 line-clamp-3';
+            status.textContent = 'Failed: ' + (job.error || 'unknown error');
+            status.title = job.error || '';
+        }
+    }
+    function addPlaceholder(job) {
+        const card = tpl.content.firstElementChild.cloneNode(true);
+        card.dataset.job = job.id;
+        fill(card, job);
+        card.querySelector('[data-job-cancel]').addEventListener('click', async (e) => {
+            e.currentTarget.disabled = true;
+            try { await JC.api('/api/jobs/' + job.id + '/cancel', { method: 'POST' }); } catch (err) { JC.toast(err.message, 'error'); }
+        });
+        card.querySelector('[data-job-dismiss]').addEventListener('click', () => { placeholders.delete(job.id); card.remove(); });
+        grid.prepend(card);
+        placeholders.set(job.id, card);
+        showGrid();
+    }
+    async function finish(job, card) {
+        placeholders.delete(job.id);
+        if (job.state === 'cancelled') { card.remove(); return; }
+        try {
+            const res = await fetch('/clips/' + encodeURIComponent(job.clip) + '/card');
+            if (!res.ok) throw new Error();
+            const holder = document.createElement('div');
+            holder.innerHTML = (await res.text()).trim();
+            const real = holder.querySelector('article');
+            const existing = Array.from(grid.querySelectorAll('[data-clip]')).find((c) => JSON.parse(c.dataset.clip).name === job.clip);
+            if (existing) card.remove(); else card.replaceWith(real);
+        } catch (e) {
+            card.remove();  // the card shows on the next visit anyway
+        }
+        grid.dispatchEvent(new Event('jc:filter'));
+        if (job.error) JC.toast(job.error, 'info');  // e.g. supercut lines that had to be skipped
+    }
+    (grid ? JSON.parse(grid.dataset.jobs || '[]') : []).reverse().forEach(addPlaceholder);
+    async function pollJobs() {
+        let delay = placeholders.size ? 1000 : 5000;
+        if (!document.hidden) {
+            try {
+                const { jobs } = await JC.api('/api/jobs');
+                jobs.slice().reverse().forEach((job) => {
+                    const card = placeholders.get(job.id);
+                    const running = job.state === 'running' || job.state === 'queued';
+                    if (!card) {
+                        if (running) addPlaceholder(job);  // started after this page loaded (here or elsewhere)
+                        return;
+                    }
+                    fill(card, job);
+                    if (job.state === 'done' || job.state === 'cancelled') finish(job, card);
+                    else if (job.state === 'failed') placeholders.delete(job.id);  // stays, with Dismiss
+                });
+                // A job the server forgot (restart) can't finish: drop its card.
+                placeholders.forEach((card, id) => { if (!jobs.some((j) => j.id === id)) { placeholders.delete(id); card.remove(); } });
+            } catch (e) { delay = 5000; }
+            delay = placeholders.size ? 1000 : 5000;
+        }
+        setTimeout(pollJobs, delay);
+    }
+    if (grid) setTimeout(pollJobs, 1000);
+
     document.addEventListener('jc:clip-deleted', () => {
         if (grid && !grid.children.length) location.reload();
     });

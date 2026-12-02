@@ -333,8 +333,8 @@
       if (!list) return;
       const counter = document.querySelector(input.dataset.counter || '#nothing');
       const empty = document.querySelector(input.dataset.empty || '#nothing');
-      const rows = Array.from(list.querySelectorAll('[data-name]'));
       const run = () => {
+        const rows = Array.from(list.querySelectorAll('[data-name]'));  // live: cards can be added later
         const terms = input.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
         const group = list.dataset.group || '';
         const favOnly = list.dataset.fav === '1';

@@ -57,9 +57,19 @@ class Job:
         elapsed = time.time() - self.started
         return max(0.0, elapsed / self.progress - elapsed)
 
+    @property
+    def label(self) -> str:
+        """What the job makes, for lists: the supercut title or the source's title."""
+        return self.title or self.media.title
+
     def to_dict(self) -> dict:
         return {
             'id': self.id,
+            'title': self.label,
+            'kind': 'supercut' if self.segments else 'clip',
+            'format': self.opts.format,
+            'length': round(self.duration, 2),
+            'created': self.created,
             'state': self.state,
             'progress': round(self.progress * 100, 1),
             'eta': round(self.eta) if self.eta is not None else None,
@@ -94,6 +104,13 @@ class JobManager:
     def active(self) -> list[Job]:
         with self._lock:
             return [j for j in self._jobs.values() if j.state not in FINISHED]
+
+    def recent(self, seconds: float = 600) -> list[Job]:
+        """Running and queued jobs, plus those that finished in the last `seconds`, newest first."""
+        cutoff = time.time() - seconds
+        with self._lock:
+            jobs = [j for j in self._jobs.values() if j.state not in FINISHED or j.finished >= cutoff]
+        return sorted(jobs, key=lambda j: j.created, reverse=True)
 
     def submit(self, media: Media, start: float, end: float, opts: ff.ClipOptions) -> Job:
         job = Job(id=uuid.uuid4().hex, media=media, start=start, end=end, opts=opts)
@@ -254,6 +271,7 @@ class JobManager:
         total = job.duration or 1.0
         done = 0.0
         pieces, skipped, logs = [], [], []
+        reasons: dict[str, str] = {}  # title -> why its line(s) were left out
         for i, seg in enumerate(job.segments):
             if job._cancel:
                 raise ff.Cancelled()
@@ -262,6 +280,10 @@ class JobManager:
                 info = ff.probe(seg.media.path)
                 if not info.has_video:
                     raise ff.FFmpegError('no video stream')
+                if info.duration and seg.start >= info.duration - 0.1:
+                    # The subtitle file doesn't match this video (another edition/cut): nothing to encode.
+                    raise PastEnd(f'the line is at {seg.start:.0f}s but the video ends at {info.duration:.0f}s '
+                                  '(its subtitles are for a different version)')
                 audio = ff.default_audio_index(info, self.config.default_language) if info.audio else None
                 text = self._supercut_text(seg, opts, work_dir, i, width, height)
                 cmd = sc.segment_command(seg.media.path, out, seg.start, seg.duration, info, width, height, audio, text)
@@ -273,14 +295,17 @@ class JobManager:
                     proc.run()
                 finally:
                     logs.append(f'--- {i + 1}. {seg.media.title} {seg.start:.2f}-{seg.end:.2f}\n{proc.log_text}')
-                if not os.path.exists(out) or os.path.getsize(out) == 0:
-                    raise ff.FFmpegError('empty output')
+                _check_piece(out)
                 pieces.append(out)
             except ff.Cancelled:
                 raise
             except (ff.FFmpegError, OSError) as e:
                 log.warning('Supercut %s: skipping %s %.1f-%.1f: %s', job.id[:8], seg.media.title, seg.start, seg.end, e)
                 skipped.append(seg.media.title)
+                reasons[seg.media.title] = ('its subtitles are for a different version of the video'
+                                            if isinstance(e, PastEnd) else 'the video could not be read')
+                if os.path.exists(out):
+                    os.remove(out)
             done += seg.duration
             job.progress = min(0.99, PIECES_SHARE * done / total)
         job.log = '\n'.join(logs)[-200_000:]
@@ -321,7 +346,9 @@ class JobManager:
         job.clip_name = name
         job.progress = 1.0
         if skipped:
-            job.error = f'Skipped {len(skipped)} line(s) that could not be read: ' + ', '.join(sorted(set(skipped)))
+            n = len(skipped)
+            job.error = (f'Skipped {n} line{"s" if n != 1 else ""}: '
+                         + '; '.join(f'{t} ({reasons[t]})' for t in sorted(set(skipped))) + '.')
 
     def _supercut_text(self, seg, opts, work_dir, i, width, height) -> str | None:
         """The .ass for one supercut piece: its subtitle lines and/or the source's title."""
@@ -360,6 +387,23 @@ class JobManager:
 
 
 PIECES_SHARE = 0.8  # of a supercut's progress bar: encoding the pieces; the rest is the join
+
+
+class PastEnd(ff.FFmpegError):
+    """A supercut line that starts after its video ends (subtitles from another cut of the film)."""
+
+
+def _check_piece(path: str) -> None:
+    """A supercut piece must hold real video and audio. ffmpeg can exit 0 after writing only a header (no frames
+    reached the encoder), and one such file makes the whole join fail with 'End of file'."""
+    if not os.path.exists(path) or os.path.getsize(path) == 0:
+        raise ff.FFmpegError('empty output')
+    try:
+        info = ff.probe(path)
+    except ff.FFmpegError as e:
+        raise ff.FFmpegError(f'unreadable piece: {e}') from e
+    if not info.has_video or not info.audio or not info.duration or info.duration < 0.02:
+        raise ff.FFmpegError('no frames were encoded')
 
 
 # ----- size targets (Discord upload limits) -----------------------------------------------------

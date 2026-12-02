@@ -83,7 +83,8 @@ def video_filters(info: 'MediaInfo', width: int | None = None, height: int | Non
     """
     out = []
     if width and height:
-        size = f'{width}:{height}' + (':force_original_aspect_ratio=decrease' if fit else '')
+        # fit: even dimensions, because 4:2:0 video (and zscale's HDR conversion) can't have odd ones
+        size = f'{width}:{height}' + (':force_original_aspect_ratio=decrease:force_divisible_by=2' if fit else '')
     else:
         size = ''
     if info.hdr_transfer:

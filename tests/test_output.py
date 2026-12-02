@@ -154,7 +154,7 @@ def test_video_filters_colour():
     sd = ff.video_filters(ff.MediaInfo(width=720, height=480))
     assert sd == ['scale=iw:ih:flags=lanczos:in_color_matrix=bt601:out_color_matrix=bt709']
     fit = ff.video_filters(ff.MediaInfo(width=720, height=576, color_space='bt470bg', color_range='pc'), 1280, 720, fit=True)
-    assert fit == ['scale=1280:720:force_original_aspect_ratio=decrease:flags=lanczos:in_color_matrix=bt601'
+    assert fit == ['scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos:in_color_matrix=bt601'
                    ':out_color_matrix=bt709:in_range=full:out_range=limited']
 
 

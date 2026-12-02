@@ -93,3 +93,81 @@ def test_search_page_has_supercut(client, svc):
     assert 'id="sc-toggle"' in page and 'id="sc-panel"' in page and 'value="oldest"' in page
     tv = client.get('/search?kind=tv').get_data(as_text=True)
     assert 'value="oldest"' not in tv  # no years for episodes
+
+
+def test_fit_scaling_keeps_even_dimensions():
+    hdr = ff.MediaInfo(width=3840, height=1606, color_transfer='smpte2084', color_primaries='bt2020', color_space='bt2020nc')
+    sdr = ff.MediaInfo(width=1920, height=803)
+    for info in (hdr, sdr):
+        assert 'force_original_aspect_ratio=decrease:force_divisible_by=2' in ff.video_filters(info, 854, 480, fit=True)[0]
+
+
+@needs_ffmpeg
+def test_hdr_source_with_an_odd_fitted_height_encodes(tmp_path):
+    """zscale (HDR tone mapping) refuses odd frame sizes: 1920x806 fitted into 854x480 is 854x359."""
+    src = str(tmp_path / 'hdr.mkv')
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=1920x806:rate=24', '-f', 'lavfi', '-i',
+                    'sine', '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-x264-params',
+                    'colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc', '-c:a', 'aac', src], check=True)
+    info = ff.probe(src)
+    assert info.hdr_transfer == 'smpte2084'
+    out = str(tmp_path / 'piece.mkv')
+    proc = subprocess.run(sc.segment_command(src, out, 0.5, 1.0, info, 854, 480, 0, None), capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr[-800:]
+    from jclipper.jobs import _check_piece
+    _check_piece(out)
+
+
+@needs_ffmpeg
+def test_a_piece_with_no_frames_is_rejected(tmp_path):
+    """Starting past the end of the video: ffmpeg exits 0 but writes only a header, which broke the join."""
+    from jclipper.jobs import _check_piece
+    src = str(tmp_path / 'short.mkv')
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=24', '-f', 'lavfi', '-i',
+                    'sine', '-t', '2', '-c:v', 'libx264', '-c:a', 'aac', src], check=True)
+    out = str(tmp_path / 'piece.mkv')
+    subprocess.run(sc.segment_command(src, out, 30.0, 1.0, ff.probe(src), 854, 480, 0, None), capture_output=True)
+    import pytest
+    with pytest.raises(ff.FFmpegError):
+        _check_piece(out)
+
+
+@needs_ffmpeg
+def test_supercut_skips_lines_past_the_end_of_the_video(client, svc):
+    a = movie(svc, 'Test Movie')
+    duration = ff.probe(a.path).duration
+    items = [dict(media_id=a.id, start='1', end='2'),
+             dict(media_id=a.id, start=str(duration + 60), end=str(duration + 61)),  # subtitles from another cut
+             dict(media_id=a.id, start='3', end='4')]
+    r = post(client, '/api/supercut', dict(query='skip test', items=items, pad=0, height=480, subs=False, labels=False))
+    assert r.status_code == 201, r.get_json()
+    job = _wait(client, r.get_json()['id'])
+    assert job['state'] == 'done', job
+    assert job['error'] == 'Skipped 1 line: Test Movie (2020) (its subtitles are for a different version of the video).'
+    clip = svc.clips.get(job['clip'])
+    assert 1.9 < clip.duration < 2.2  # only the two good lines
+    assert clip.supercut['skipped'] == ['Test Movie (2020)']
+    svc.clips.delete(job['clip'])
+
+
+@needs_ffmpeg
+def test_clips_page_shows_jobs_in_progress(client, svc):
+    a = movie(svc, 'Test Movie')
+    r = post(client, '/api/supercut', dict(query='progress', items=[dict(media_id=a.id, start='1', end='2')] * 2,
+                                           pad=0, height=480, subs=False, labels=False))
+    jid = r.get_json()['id']
+    listed = [j for j in client.get('/api/jobs').get_json()['jobs'] if j['id'] == jid]
+    assert listed and listed[0]['title'] == 'Supercut: “progress”' and listed[0]['kind'] == 'supercut'
+    assert listed[0]['format'] == 'mp4' and listed[0]['state'] in ('queued', 'running', 'done')
+    page = client.get('/clips').get_data(as_text=True)
+    assert 'id="job-card"' in page and 'data-jobs=' in page
+    job = _wait(client, jid)
+    assert job['state'] == 'done'
+    # Finished jobs stay listed for a while, so an open Clips page can swap in the real card.
+    assert any(j['id'] == jid and j['clip'] == job['clip'] for j in client.get('/api/jobs').get_json()['jobs'])
+    card = client.get(f"/clips/{job['clip']}/card")
+    assert card.status_code == 200
+    html = card.get_data(as_text=True)
+    assert html.lstrip().startswith('<article') and 'data-clip=' in html and 'data-name="supercut' in html
+    assert client.get('/clips/nope.mp4/card').status_code == 404
+    svc.clips.delete(job['clip'])

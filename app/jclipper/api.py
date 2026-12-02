@@ -421,6 +421,12 @@ def create_supercut():
     return jsonify(_job_json(job)), 201
 
 
+@bp.get('/jobs')
+def list_jobs():
+    """Running/queued jobs and those finished in the last 10 minutes (the Clips page's placeholders)."""
+    return jsonify(jobs=[_job_json(j) for j in services().jobs.recent()])
+
+
 @bp.get('/jobs/<job_id>')
 def get_job(job_id):
     job = services().jobs.get(job_id)
