@@ -38,9 +38,9 @@
     <section class="mt-8">
         <div class="mb-3"><h2 class="text-lg font-semibold">Jump back in</h2><p class="page-subtitle">Titles you clipped from recently</p></div>
         <div class="card overflow-hidden">
-            <ul class="list sm:grid sm:grid-cols-2 sm:divide-y-0">
+            <ul class="list-2col">
                 {% for r in recent_media %}
-                <li class="sm:border-b sm:border-gray-100 sm:dark:border-gray-700">
+                <li>
                     <a href="{{ url_for('views.subtitles', media_id=r.media.id) }}" class="list-row">
                         <i class="fas {{ 'fa-tv' if r.media.kind == 'episode' else 'fa-film' }} text-gray-400"></i>
                         <span class="min-w-0 flex-1">
