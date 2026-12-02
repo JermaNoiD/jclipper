@@ -11,6 +11,7 @@ from . import media as ff
 from .supercut import MAX_LINES as SUPERCUT_MAX_LINES
 from . import services
 from .names import parse_timestamp
+from .api import _job_json as job_json
 from .s3 import SWEEP_INTERVAL, S3Error
 from .shares import EXPIRING_SOON, inventory
 
@@ -222,7 +223,7 @@ def clips():
     svc = services()
     clips = svc.clips.list()
     return render_template('clips.html', clips=clips, tags=svc.clips.all_tags(clips),
-                           jobs=[j.to_dict() for j in svc.jobs.recent(0)])
+                           jobs=[job_json(j) for j in svc.jobs.recent(0)])
 
 
 @bp.route('/clips/<name>/card')

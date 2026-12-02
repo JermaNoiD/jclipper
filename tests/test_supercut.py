@@ -171,3 +171,27 @@ def test_clips_page_shows_jobs_in_progress(client, svc):
     assert html.lstrip().startswith('<article') and 'data-clip=' in html and 'data-name="supercut' in html
     assert client.get('/clips/nope.mp4/card').status_code == 404
     svc.clips.delete(job['clip'])
+
+
+@needs_ffmpeg
+def test_job_cards_link_back_to_where_they_were_made(client, svc):
+    from urllib.parse import parse_qs, urlparse
+    a = movie(svc, 'Test Movie')
+    r = post(client, '/api/jobs', dict(media_id=a.id, start='2', end='3.5', format='gif', scale=0.5, crf=30,
+                                       burn_subs=True, sub_offset=0.5, top_text='TOP', target_mb=10))
+    job = r.get_json()
+    url = urlparse(job['source_url'])
+    q = parse_qs(url.query)
+    assert url.path == f'/media/{a.id}/clip' and q['job'] == [job['id']]
+    assert (q['start'], q['end']) == (['1.500'], ['3.000'])  # subtitle time; the editor re-applies the shift
+    assert client.get(job['source_url']).status_code == 200
+    s = job['settings']
+    assert (s['format'], s['scale'], s['crf'], s['burn_subs'], s['sub_offset'], s['top_text'], s['target_mb']) == \
+        ('gif', 0.5, 30, True, 0.5, 'TOP', 10)
+    assert any(j['id'] == job['id'] and j['source_url'] for j in client.get('/api/jobs').get_json()['jobs'])
+    done = _wait(client, job['id'])
+    svc.clips.delete(done['clip'])
+    sc_job = post(client, '/api/supercut', dict(query='good evening', items=[dict(media_id=a.id, start='1', end='2')] * 2,
+                                                pad=0, height=480, subs=False, labels=False)).get_json()
+    assert sc_job['source_url'] == '/search?q=good+evening&kind=movies' and sc_job['settings'] is None
+    svc.clips.delete(_wait(client, sc_job['id'])['clip'])

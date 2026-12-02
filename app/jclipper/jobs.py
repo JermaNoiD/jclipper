@@ -43,6 +43,7 @@ class Job:
     # Supercuts only:
     segments: list | None = None
     title: str = ''
+    query: str = ''  # the search that picked the lines (to link back to it)
     stem: str = ''
     sc_opts: object = None
 
@@ -70,12 +71,18 @@ class Job:
             'format': self.opts.format,
             'length': round(self.duration, 2),
             'created': self.created,
+            'started': self.started or None,
             'state': self.state,
             'progress': round(self.progress * 100, 1),
             'eta': round(self.eta) if self.eta is not None else None,
             'error': self.error,
             'clip': self.clip_name or None,
             'log': self.log if self.state == FAILED else '',
+            # What it was made with, so the editor can show it again (clips only).
+            'settings': None if self.segments else {
+                k: getattr(self.opts, k) for k in ('format', 'scale', 'audio_index', 'crf', 'preset', 'silent',
+                                                   'burn_subs', 'sub_offset', 'sub_style', 'sub_position',
+                                                   'top_text', 'bottom_text', 'target_mb')},
         }
 
 

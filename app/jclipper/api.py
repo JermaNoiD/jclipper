@@ -371,7 +371,19 @@ def _job_json(job) -> dict:
     data = job.to_dict()
     if job.clip_name:
         data['clip_url'] = url_for('views.clip', name=job.clip_name, new=1)
+    data['source_url'] = job_source_url(job)
     return data
+
+
+def job_source_url(job) -> str:
+    """Where the job was made: the editor (which picks the job back up) or the supercut's search."""
+    if job.segments:
+        kind = 'tv' if job.media.kind == 'episode' else 'movies'
+        return url_for('views.search', q=job.query, kind=kind) if job.query else url_for('views.search', kind=kind)
+    # The editor's range is in subtitle time; it re-applies the timing shift from the job's settings.
+    shift = job.opts.sub_offset or 0.0
+    return url_for('views.editor', media_id=job.media.id, start=f'{max(0.0, job.start - shift):.3f}',
+                   end=f'{max(0.001, job.end - shift):.3f}', job=job.id)
 
 
 @bp.post('/supercut')
@@ -418,6 +430,7 @@ def create_supercut():
     stem = f"Supercut_{slug(query)[:60] or 'lines'}_{len(segments)}_lines"
     opts = sc.SupercutOptions(height=height, subs=bool(body.get('subs', True)), labels=bool(body.get('labels', True)))
     job = svc.jobs.submit_supercut(segments, title, stem, opts)
+    job.query = query
     return jsonify(_job_json(job)), 201
 
 

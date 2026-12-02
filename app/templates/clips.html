@@ -38,17 +38,19 @@
     {% if clips %}<div id="clip-empty" class="card mt-4 hidden">{{ empty_state('fa-magnifying-glass', 'No clips match') }}</div>{% endif %}
     <div id="clips-none" class="card{% if clips or jobs %} hidden{% endif %}">{{ empty_state('fa-scissors', 'No clips yet', 'Clips you create show up here.') }}</div>
     <template id="job-card">
-        <article class="card relative flex flex-col overflow-hidden" data-job>
+        <article class="card group relative flex flex-col overflow-hidden" data-job>
+            {# The whole card opens where the clip was made (the editor shows its preview, settings and progress). #}
+            <a class="absolute inset-0 z-[1] rounded-[inherit] focus-visible:ring-2 focus-visible:ring-blue-500" data-job-link aria-label="Open"></a>
             <div class="relative flex aspect-video items-center justify-center bg-gray-200 dark:bg-gray-900">
                 <i class="fas fa-film text-3xl text-gray-400 dark:text-gray-600" data-icon></i>
                 <span class="absolute left-2 top-2" data-badges></span>
                 <span class="absolute bottom-3 right-2 rounded bg-black/70 px-1.5 py-0.5 font-mono text-[11px] text-white" data-length></span>
-                <div class="absolute inset-x-0 bottom-0 h-1.5 bg-black/10 dark:bg-white/10"><div class="h-full w-0 bg-blue-600 transition-[width] duration-700 ease-linear" data-bar></div></div>
+                <div class="progress absolute inset-x-0 bottom-0 h-1.5 rounded-none" data-progress><div class="progress-bar rounded-none" style="width:0%" data-bar></div></div>
             </div>
             <div class="flex flex-1 flex-col gap-1 p-3">
-                <p class="line-clamp-2 font-medium" data-title></p>
+                <p class="line-clamp-2 font-medium group-hover:text-blue-600 dark:group-hover:text-blue-400" data-title></p>
                 <p class="hint" data-status aria-live="polite"></p>
-                <div class="mt-auto flex items-center gap-1 pt-2">
+                <div class="relative z-[2] mt-auto flex items-center gap-1 pt-2">
                     <button type="button" class="btn btn-ghost btn-sm ml-auto text-red-600 dark:text-red-400" data-job-cancel><i class="fas fa-xmark"></i> Cancel</button>
                     <button type="button" class="btn btn-ghost btn-sm ml-auto hidden" data-job-dismiss><i class="fas fa-xmark"></i> Dismiss</button>
                 </div>
@@ -115,17 +117,26 @@
         const status = card.querySelector('[data-status]');
         const bar = card.querySelector('[data-bar]');
         const running = job.state === 'running' || job.state === 'queued';
+        const link = card.querySelector('[data-job-link]');
+        if (job.source_url) link.href = job.source_url; else link.remove();
+        link.setAttribute('aria-label', 'Open ' + job.title);
+        // Until ffmpeg reports progress (it may still be seeking to the start), show motion, not a stuck 0%.
+        const starting = job.state === 'queued' || (job.state === 'running' && job.progress < 1);
+        card.querySelector('[data-progress]').classList.toggle('progress-indeterminate', starting);
         card.querySelector('[data-job-cancel]').classList.toggle('hidden', !running);
         card.querySelector('[data-job-dismiss]').classList.toggle('hidden', running);
         if (job.state === 'queued') {
             status.textContent = 'Waiting for another clip to finish…';
         } else if (job.state === 'running') {
-            bar.style.width = job.progress + '%';
-            status.textContent = (job.kind === 'supercut' ? 'Making the supercut · ' : 'Encoding · ') + Math.round(job.progress) + '%' +
+            bar.style.width = starting ? '' : job.progress + '%';
+            if (starting) {
+                const waited = job.started ? Date.now() / 1000 - job.started : 0;
+                status.textContent = 'Finding the start in the video…' + (waited > 20 ? ' (slow for this file)' : '');
+            } else status.textContent = (job.kind === 'supercut' ? 'Making the supercut · ' : 'Encoding · ') + Math.round(job.progress) + '%' +
                 (job.eta != null ? ' · ' + JC.formatDuration(job.eta) + ' left' : '');
         } else if (job.state === 'failed') {
             bar.style.width = '100%';
-            bar.className = bar.className.replace('bg-blue-600', 'bg-red-600');
+            bar.classList.add('bg-red-600');
             status.className = 'text-sm text-red-600 dark:text-red-400 line-clamp-3';
             status.textContent = 'Failed: ' + (job.error || 'unknown error');
             status.title = job.error || '';

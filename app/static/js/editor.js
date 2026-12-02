@@ -748,7 +748,10 @@
       $('busy-text').textContent = 'Creating ' + format.toUpperCase() + ' clip…';
       $('busy-progress').classList.toggle('progress-indeterminate', job.progress < 1);
       $('busy-bar').style.width = job.progress >= 1 ? job.progress + '%' : '';
-      $('busy-meta').textContent = Math.floor(job.progress) + '%' + (job.eta != null ? ' · about ' + JC.formatDuration(job.eta) + ' left' : '');
+      $('busy-meta').textContent = job.progress < 1
+        // ffmpeg reports nothing while it seeks; files with a damaged index take minutes to seek.
+        ? 'Finding the start in the video…' + (job.started && Date.now() / 1000 - job.started > 20 ? ' (slow for this file)' : '')
+        : Math.floor(job.progress) + '%' + (job.eta != null ? ' · about ' + JC.formatDuration(job.eta) + ' left' : '');
       return true;
     }
     finishJob();
@@ -796,11 +799,45 @@
   setFormat(format, false);
   render();
   loadPreview(false);
-  // Resume tracking a job started from this page before a reload.
-  const resume = (() => { try { return sessionStorage.getItem(JOB_KEY); } catch (e) { return null; } })();
+  // Resume tracking a job: opened from its Clips-page card (?job=), or started here before a reload.
+  const fromCard = new URLSearchParams(location.search).get('job');
+  const resume = fromCard || (() => { try { return sessionStorage.getItem(JOB_KEY); } catch (e) { return null; } })();
+  if (fromCard) {
+    // Drop ?job= so a reload after it finishes doesn't point at an old job.
+    const url = new URL(location.href);
+    url.searchParams.delete('job');
+    history.replaceState(null, '', url);
+  }
   if (resume) {
     jobId = resume;
     showState('busy');
-    poll();
+    JC.api('/api/jobs/' + resume).then((job) => {
+      if (job.settings && fromCard) showSettings(job.settings);
+      if (updateJob(job)) { try { sessionStorage.setItem(JOB_KEY, job.id); } catch (e) { /* ignore */ } poll(); }
+    }).catch((e) => { finishJob(); showState('idle'); if (fromCard) JC.toast(e.message, 'error'); });
+  }
+
+  // Show the settings a job was made with (without saving them as the defaults).
+  function showSettings(s) {
+    crf.value = s.crf; $('crf-val').textContent = crf.value;
+    if ([...preset.options].some((o) => o.value === s.preset)) preset.value = s.preset;
+    if (audioSel && [...audioSel.options].some((o) => Number(o.value) === s.audio_index)) audioSel.value = String(s.audio_index);
+    if (silentChk) silentChk.checked = !!s.silent;
+    if (subsChk) subsChk.checked = !!s.burn_subs;
+    if (styleSel && [...styleSel.options].some((o) => o.value === s.sub_style)) styleSel.value = s.sub_style;
+    subPos = s.sub_position === 'top' ? 'top' : 'bottom';
+    topIn.value = s.top_text || '';
+    bottomIn.value = s.bottom_text || '';
+    if (targetChk) targetChk.checked = !!s.target_mb;
+    if (targetSel && s.target_mb) targetSel.value = String(s.target_mb);
+    setFormat(['mp4', 'gif', 'mp3', 'wav'].includes(s.format) ? s.format : format, false);
+    if (s.format === 'mp4' || s.format === 'gif') {  // after setFormat, which picks the default size
+      let best = 0;
+      sizes.forEach((z, i) => { if (Math.abs(z.scale - s.scale) < Math.abs(sizes[best].scale - s.scale)) best = i; });
+      sizeSel.value = String(best);
+    }
+    if (s.sub_offset) setShift(s.sub_offset);
+    renderText();
+    updateSummary();
   }
 })();
