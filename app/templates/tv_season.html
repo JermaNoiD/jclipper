@@ -11,17 +11,22 @@
         </div>
         <a href="{{ url_for('views.search', kind='tv', show=show.id, season=season.id) }}" class="btn btn-primary"><i class="fas fa-magnifying-glass"></i> Search this season</a>
     </div>
-    <div class="flex flex-col gap-2 sm:flex-row">
-        <div class="relative flex-1">
+    {# Same search panel as the Movies page: search, then the pill filters below it. #}
+    <section class="card card-body space-y-3" aria-label="Filters">
+        <div class="relative">
             <i class="fas fa-magnifying-glass pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400"></i>
             <input type="search" id="f-search" class="search" placeholder="Filter episodes…" autocomplete="off" spellcheck="false" data-search aria-label="Filter episodes">
+            <span class="kbd pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 sm:inline-block">/</span>
         </div>
-        <select id="f-subs" class="input sm:w-48" aria-label="Subtitles">
-            <option value="">All episodes</option>
-            <option value="available">Subtitles available</option>
-            <option value="missing">Subtitles missing</option>
-        </select>
-    </div>
+        <div data-filter-bar id="episode-filters">
+            <select class="input filter-add" data-add="subs" data-icon="fas fa-closed-captioning" aria-label="Filter by subtitles">
+                <option value="">+ Subtitles</option>
+                <option value="available" data-label="Subtitles available">Available</option>
+                <option value="missing" data-label="Subtitles missing">Missing</option>
+            </select>
+            <div class="mt-2 hidden flex-wrap items-center gap-1.5" data-active aria-label="Active filters"></div>
+        </div>
+    </section>
     <div class="card mt-4 overflow-hidden">
         <ul class="list" id="episode-list">
             {% for ep, label in episodes %}{{ media_row(ep, label, 'fa-circle-play', sort=loop.index0) }}{% endfor %}
@@ -37,9 +42,10 @@
     const list = document.getElementById('episode-list');
     const rows = Array.from(list.children);
     const search = document.getElementById('f-search');
-    const subs = document.getElementById('f-subs');
-    subs.value = localStorage.getItem(KEY) || '';
     const missing = (s) => s === 'image' || s === 'none';
+    let subs = [];  // pills: 'available' / 'missing' (any of)
+    const saved = localStorage.getItem(KEY) || '';
+    try { subs = saved.startsWith('[') ? JSON.parse(saved) : (saved ? [saved] : []); } catch (e) { subs = []; }
     function apply() {
         const terms = JC.norm(search.value).split(' ').filter(Boolean);
         let shown = 0, without = 0;
@@ -47,7 +53,7 @@
             const s = r.dataset.state;
             if (missing(s)) without++;
             const ok = terms.every((t) => r.dataset.name.includes(t)) &&
-                (!subs.value || (subs.value === 'missing') === missing(s));
+                (!subs.length || subs.some((v) => (v === 'missing') === missing(s)));
             r.classList.toggle('hidden', !ok);
             if (ok) shown++;
         });
@@ -55,12 +61,11 @@
             (shown === rows.length ? rows.length + ' episodes' : shown + ' of ' + rows.length + ' episodes') +
             (without ? ' · ' + without + ' without usable subtitles' : '');
         document.getElementById('ep-empty').classList.toggle('hidden', shown > 0);
-        localStorage.setItem(KEY, subs.value);
+        localStorage.setItem(KEY, JSON.stringify(subs));
     }
     search.addEventListener('input', JC.debounce(apply, 80));
-    subs.addEventListener('change', apply);
     list.addEventListener('jc:sub-state', () => setTimeout(apply, 0));
-    apply();
+    JC.filterBar(document.getElementById('episode-filters'), { state: { subs }, onChange: (state) => { subs = state.subs; apply(); } });
     JC.watchSubtitleStates(list, apply);
 })();
 </script>

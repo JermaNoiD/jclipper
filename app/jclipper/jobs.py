@@ -278,6 +278,9 @@ class JobManager:
                 'preset': opts.preset, 'silent': opts.silent, 'burn_subs': burn,
                 'sub_style': opts.sub_style if burn else None, 'captions': captions,
                 'target_mb': opts.target_mb or None,
+                # Enough to reopen it in the editor exactly as it was ('Edit a copy').
+                'sub_offset': opts.sub_offset or 0.0, 'sub_position': opts.sub_position if burn else None,
+                'top_text': opts.top_text if captions else '', 'bottom_text': opts.bottom_text if captions else '',
                 'encoder': job.encoder if opts.format == 'mp4' else None,
             },
         }

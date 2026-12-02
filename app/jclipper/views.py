@@ -177,8 +177,11 @@ def editor(media_id):
     window_lo, window_hi = start - 900, end + 900
     near = [[round(c.start, 3), round(c.end, 3), c.text] for c in svc.library.cues(m)
             if c.end >= window_lo and c.start <= window_hi]
+    # 'Edit a copy' of an existing clip (?from=<clip name>): open with that clip's settings.
+    copy_of = svc.clips.get(request.args.get('from') or '') if request.args.get('from') else None
+    settings = copy_of.edit_settings if copy_of and copy_of.media_id == m.id else None
     return render_template(
-        'editor.html', media=m, info=info, start=start, end=end, cues=near,
+        'editor.html', media=m, info=info, start=start, end=end, cues=near, settings=settings,
         crumbs=breadcrumbs_for(m) + [(m.title, url_for('views.subtitles', media_id=m.id))],
         default_audio=ff.default_audio_index(info, svc.config.default_language),
         quicksync=svc.quicksync.available, bazarr_enabled=svc.bazarr.enabled,
@@ -236,7 +239,7 @@ def clip_card(name):
 def board():
     """Reaction board: favourites (or everything / a tag) as a dense, phone-first grid; tap to copy a link."""
     svc = services()
-    clips = [c for c in svc.clips.list() if not c.is_audio]
+    clips = svc.clips.list()  # audio clips too: they make a soundboard
     return render_template('board.html', clips=clips, tags=svc.clips.all_tags(clips),
                            has_favorites=any(c.favorite for c in clips))
 
@@ -249,7 +252,13 @@ def clip(name):
     share = svc.s3.share_info(c) if svc.config.s3_enabled else None
     share_state = {'shared': bool(share), 'url': (share or {}).get('url'), 'expires': (share or {}).get('expires'),
                    'page': svc.s3.public}
-    return render_template('clip.html', clip=c, source=source, log_text=svc.clips.read_log(c.name),
+    edit_url = None
+    if source and c.start is not None and not c.supercut:
+        # The editor's range is in subtitle time; it re-applies the clip's timing shift itself.
+        shift = (c.options or {}).get('sub_offset') or 0.0
+        edit_url = url_for('views.editor', media_id=source.id, start=f'{max(0.0, c.start - shift):.3f}',
+                           end=f'{max(0.001, c.end - shift):.3f}', **{'from': c.name})
+    return render_template('clip.html', clip=c, source=source, log_text=svc.clips.read_log(c.name), edit_url=edit_url,
                            is_new=request.args.get('new') == '1', share_state=share_state,
                            all_tags=svc.clips.all_tags())
 

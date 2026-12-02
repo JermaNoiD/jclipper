@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% from '_macros.html' import breadcrumbs, search_box, empty_state, clip_data, format_badge, share_badge, fav_button with context %}
+{% from '_macros.html' import breadcrumbs, search_box, empty_state, clip_data, format_badge, share_badge, fav_button, filter_bar with context %}
 {% block title %}Clips{% endblock %}
 {% block content %}
 <main class="page-wide">
@@ -15,17 +15,11 @@
     </div>
 
     {% if clips %}
-    <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <div class="flex-1">{{ search_box('Search clips…', '#clip-grid', counter='#clip-count', empty='#clip-empty') }}</div>
-        <div class="flex flex-wrap gap-2" id="format-chips">
-            <button type="button" class="chip" aria-pressed="true" data-group="">All</button>
-            {% for f in clips | map(attribute='format') | unique | sort %}<button type="button" class="chip uppercase" aria-pressed="false" data-group="{{ f }}">{{ f }}</button>{% endfor %}
-        </div>
-    </div>
-    <div class="mt-3 flex flex-wrap items-center gap-2" id="tag-chips">
-        <button type="button" class="chip" aria-pressed="false" data-fav-filter><i class="fas fa-star mr-1 text-amber-500"></i>Favourites</button>
-        {% for tag, n in tags %}<button type="button" class="chip" aria-pressed="false" data-tag="{{ tag }}"><i class="fas fa-tag mr-1 text-[10px] text-gray-400"></i>{{ tag }} <span class="text-gray-400">{{ n }}</span></button>{% endfor %}
+    {{ search_box('Search clips…', '#clip-grid', counter='#clip-count', empty='#clip-empty') }}
+    <div class="mt-3">
+        {% call filter_bar(clips, tags, '#clip-grid') %}
         <a href="{{ url_for('views.board') }}" class="ml-auto text-sm text-blue-600 hover:underline dark:text-blue-400"><i class="fas fa-bolt mr-1"></i>Reaction board</a>
+        {% endcall %}
     </div>
     {% endif %}
 
@@ -63,39 +57,6 @@
 <script>
 (function () {
     const grid = document.getElementById('clip-grid');
-    const chips = document.getElementById('format-chips');
-    if (chips && grid) {
-        chips.addEventListener('click', (e) => {
-            const chip = e.target.closest('[data-group]');
-            if (!chip) return;
-            chips.querySelectorAll('[data-group]').forEach((c) => c.setAttribute('aria-pressed', String(c === chip)));
-            grid.dataset.group = chip.dataset.group;
-            grid.dispatchEvent(new Event('jc:filter'));
-        });
-    }
-    // Favourites / tag filters (tags on cards act as shortcuts to the same filter).
-    const tagChips = document.getElementById('tag-chips');
-    function setTag(tag) {
-        grid.dataset.tag = grid.dataset.tag === tag ? '' : tag;
-        tagChips.querySelectorAll('[data-tag]').forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.tag === grid.dataset.tag)));
-        grid.dispatchEvent(new Event('jc:filter'));
-    }
-    if (tagChips && grid) {
-        tagChips.addEventListener('click', (e) => {
-            const fav = e.target.closest('[data-fav-filter]');
-            if (fav) {
-                grid.dataset.fav = grid.dataset.fav === '1' ? '' : '1';
-                fav.setAttribute('aria-pressed', String(grid.dataset.fav === '1'));
-                grid.dispatchEvent(new Event('jc:filter'));
-            }
-            const chip = e.target.closest('[data-tag]');
-            if (chip) setTag(chip.dataset.tag);
-        });
-        grid.addEventListener('click', (e) => {
-            const t = e.target.closest('[data-tag-link]');
-            if (t) { e.preventDefault(); setTag(t.dataset.tagLink); window.scrollTo({ top: 0, behavior: 'smooth' }); }
-        });
-    }
     // ----- clips being made: placeholder cards that turn into the real card when done -----
     const tpl = document.getElementById('job-card');
     const placeholders = new Map();  // job id -> card

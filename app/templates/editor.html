@@ -252,6 +252,7 @@
         bazarrSyncUrl: {{ url_for('api.media_bazarr_sync', media_id=media.id) | tojson }},
         bazarrFetchUrl: {{ url_for('api.media_subtitles_bazarr', media_id=media.id) | tojson }},
         subtitlesUrl: {{ url_for('api.media_subtitles', media_id=media.id) | tojson }},
+        settings: {{ settings | tojson }},  // 'Edit a copy': the original clip's settings
         info: { width: {{ info.width }}, height: {{ info.height }}, duration: {{ info.duration | tojson }}, fps: {{ info.fps | round(3) | tojson }}, audioCount: {{ info.audio | length }} },
     };
 </script>

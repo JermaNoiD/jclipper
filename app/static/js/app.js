@@ -339,11 +339,18 @@
         const group = list.dataset.group || '';
         const favOnly = list.dataset.fav === '1';
         const tag = list.dataset.tag || '';
+        // Filter bar (JC.filterBar): {title: [], year: [], tag: [], fav: bool}; any of each kind, all kinds.
+        let f = {};
+        try { f = JSON.parse(list.dataset.filters || '{}'); } catch (e) { f = {}; }
+        const anyOf = (vals, v) => !vals || !vals.length || vals.includes(v);
         let shown = 0;
         rows.forEach((row) => {
           const name = row.dataset.name;
           const ok = terms.every((t) => name.includes(t)) && (!group || row.dataset.group === group) &&
-            (!favOnly || row.dataset.fav === '1') && (!tag || (row.dataset.tags || '').split('|').includes(tag));
+            (!favOnly || row.dataset.fav === '1') && (!tag || (row.dataset.tags || '').split('|').includes(tag)) &&
+            anyOf(f.title, row.dataset.title) && anyOf(f.year, row.dataset.year) && (!f.fav || row.dataset.fav === '1') &&
+            anyOf(f.format, row.dataset.format) &&
+            (!f.tag || !f.tag.length || (row.dataset.tags || '').split('|').some((t) => f.tag.includes(t)));
           row.classList.toggle('hidden', !ok);
           if (ok) shown++;
         });
@@ -354,6 +361,107 @@
       list.addEventListener('jc:filter', run);
       run();
     });
+  });
+
+  // ----- filter bar: dropdowns add removable pills ------------------------------
+  // Markup: [data-filter-bar] holding <select data-add="<kind>" data-icon="fas fa-…"> (first option = prompt;
+  // option text is the pill label, minus a trailing "(count)"), an optional [data-add-fav] toggle, and a
+  // [data-active] row for the pills. Several pills of one kind mean "any of"; kinds combine with "and".
+  //   JC.filterBar(bar)               clip lists (filter_bar macro): filters [data-name] rows of
+  //                                   bar.dataset.target and keeps the state in the URL (?title=&tag=&fav=1)
+  //   JC.filterBar(bar, {state, onChange})  pages with their own matching/persistence (Movies)
+  JC.filterBar = function (bar, opts = {}) {
+    const active = bar.querySelector('[data-active]');
+    const favBtn = bar.querySelector('[data-add-fav]');
+    const selects = Array.from(bar.querySelectorAll('select[data-add]'));
+    const KINDS = selects.map((s) => s.dataset.add);
+    const sel = (k) => selects.find((s) => s.dataset.add === k);
+    const option = (k, v) => [...sel(k).options].find((o) => o.value === v && v);
+    const label = (k, v) => { const o = option(k, v); return o ? (o.dataset.label || o.textContent.replace(/\s*\(\d+\)$/, '')) : v; };
+    const state = { fav: false };
+    KINDS.forEach((k) => { state[k] = []; });
+    const list = bar.dataset.target ? document.querySelector(bar.dataset.target) : null;
+    const urlMode = !opts.onChange;
+    if (urlMode) {
+      const params = new URLSearchParams(location.search);
+      const fromUrl = KINDS.some((k) => params.has(k)) || params.has('fav');
+      KINDS.forEach((k) => { state[k] = params.getAll(k).filter((v) => option(k, v)); });
+      state.fav = fromUrl ? params.get('fav') === '1' : bar.hasAttribute('data-default-fav');
+    } else if (opts.state) {
+      KINDS.forEach((k) => { state[k] = (opts.state[k] || []).filter((v) => option(k, v)); });
+      state.fav = !!opts.state.fav;
+    }
+
+    function pill(text, icon, onRemove) {
+      const el = document.createElement('span');
+      el.className = 'filter-pill';
+      if (icon) { const i = document.createElement('i'); i.className = icon + ' mr-1'; el.appendChild(i); }
+      const t = document.createElement('span');
+      t.textContent = text;
+      el.appendChild(t);
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.setAttribute('aria-label', 'Remove filter: ' + text);
+      x.innerHTML = '<i class="fas fa-xmark text-[10px]"></i>';
+      x.addEventListener('click', onRemove);
+      el.appendChild(x);
+      return el;
+    }
+    function count() { return KINDS.reduce((n, k) => n + state[k].length, 0) + (state.fav ? 1 : 0); }
+    function apply() {
+      active.textContent = '';
+      KINDS.forEach((k) => state[k].forEach((v) => active.appendChild(
+        pill(label(k, v), sel(k).dataset.icon, () => { state[k] = state[k].filter((x) => x !== v); apply(); }))));
+      if (state.fav) active.appendChild(pill('Favourites', 'fas fa-star text-amber-500', () => { state.fav = false; apply(); }));
+      if (count() > 1) {
+        const clear = document.createElement('button');
+        clear.type = 'button';
+        clear.className = 'ml-1 text-xs text-blue-600 hover:underline dark:text-blue-400';
+        clear.textContent = 'Clear all';
+        clear.addEventListener('click', api.clear);
+        active.appendChild(clear);
+      }
+      active.classList.toggle('hidden', !count());
+      active.classList.toggle('flex', !!count());
+      if (favBtn) favBtn.setAttribute('aria-pressed', String(state.fav));
+      KINDS.forEach((k) => [...sel(k).options].forEach((o) => { o.disabled = !!o.value && state[k].includes(o.value); }));
+      if (urlMode) {
+        list.dataset.filters = JSON.stringify(state);
+        const url = new URL(location.href);
+        KINDS.concat('fav').forEach((k) => url.searchParams.delete(k));
+        KINDS.forEach((k) => state[k].forEach((v) => url.searchParams.append(k, v)));
+        if (state.fav) url.searchParams.set('fav', '1');
+        else if (bar.hasAttribute('data-default-fav')) url.searchParams.set('fav', '0');  // keep "show everything"
+        history.replaceState(null, '', url);
+        list.dispatchEvent(new Event('jc:filter'));
+      } else {
+        opts.onChange(state);
+      }
+    }
+    const api = {
+      state,
+      count,
+      add(kind, value) {
+        if (!value || !state[kind] || state[kind].includes(value)) return;
+        state[kind].push(value);
+        apply();
+      },
+      clear() { KINDS.forEach((k) => { state[k] = []; }); state.fav = false; apply(); },
+    };
+    selects.forEach((s) => s.addEventListener('change', () => { api.add(s.dataset.add, s.value); s.value = ''; }));
+    if (favBtn) favBtn.addEventListener('click', () => { state.fav = !state.fav; apply(); });
+    if (list) list.addEventListener('click', (e) => {  // tags on cards add a tag filter
+      const t = e.target.closest('[data-tag-link]');
+      if (!t || !state.tag) return;
+      e.preventDefault();
+      api.add('tag', t.dataset.tagLink);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    apply();
+    return api;
+  };
+  document.addEventListener('DOMContentLoaded', () => {
+    document.querySelectorAll('[data-filter-bar][data-target]').forEach((bar) => JC.filterBar(bar));
   });
 
   // ----- subtitles (embedded extraction / Bazarr) -----------------------------

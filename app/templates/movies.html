@@ -19,26 +19,23 @@
             <input type="search" id="f-search" class="search" placeholder="Search movies…" autocomplete="off" spellcheck="false" data-search aria-label="Search movies">
             <span class="kbd pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 sm:inline-block">/</span>
         </div>
-        <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-end">
-            {% if groups | length > 1 %}
-            <label class="col-span-2 sm:col-auto">
-                <span class="label text-xs">Library</span>
-                <span class="seg w-full sm:w-auto" id="f-group">
-                    <button type="button" class="seg-btn flex-1" aria-pressed="true" data-value="">All</button>
-                    {% for g in groups %}<button type="button" class="seg-btn flex-1 capitalize" aria-pressed="false" data-value="{{ g }}">{{ g }}</button>{% endfor %}
-                </span>
-            </label>
-            {% endif %}
-            <label>
-                <span class="label text-xs">Year</span>
-                <select id="f-year" class="input py-1.5 text-sm sm:w-40">
-                    <option value="">Any year</option>
+        {# Same pill filters as the Clips page: pick from a dropdown, remove with the pill's ×. #}
+        <div data-filter-bar id="movie-filters">
+            <div class="flex flex-wrap items-center gap-2">
+                {% if groups | length > 1 %}
+                <select class="input filter-add" data-add="library" data-icon="fas fa-folder" aria-label="Filter by library">
+                    <option value="">+ Library</option>
+                    {% for g in groups %}<option value="{{ g }}" data-label="{{ g | capitalize }}">{{ g | capitalize }}</option>{% endfor %}
+                </select>
+                {% endif %}
+                <select class="input filter-add" data-add="year" data-icon="far fa-calendar" aria-label="Filter by year">
+                    <option value="">+ Year</option>
                     {% set ns = namespace(decade=None) %}
                     {% for y in years %}
                         {% set d = (y // 10) * 10 %}
                         {% if d != ns.decade %}
                             {% if ns.decade is not none %}</optgroup>{% endif %}
-                            <optgroup label="{{ d }}s"><option value="d{{ d }}">All {{ d }}s</option>
+                            <optgroup label="{{ d }}s"><option value="d{{ d }}" data-label="{{ d }}s">All {{ d }}s</option>
                             {% set ns.decade = d %}
                         {% endif %}
                         <option value="y{{ y }}">{{ y }}</option>
@@ -46,18 +43,15 @@
                     {% if ns.decade is not none %}</optgroup>{% endif %}
                     <option value="none">Unknown year</option>
                 </select>
-            </label>
-            <label>
-                <span class="label text-xs">Subtitles</span>
-                <select id="f-subs" class="input py-1.5 text-sm sm:w-48">
-                    <option value="">Any</option>
-                    <option value="available">Available</option>
-                    <option value="ready">Ready now</option>
-                    <option value="embedded">Embedded in video</option>
-                    <option value="missing">Missing</option>
+                <select class="input filter-add" data-add="subs" data-icon="fas fa-closed-captioning" aria-label="Filter by subtitles">
+                    <option value="">+ Subtitles</option>
+                    <option value="available" data-label="Subtitles available">Available</option>
+                    <option value="ready" data-label="Subtitles ready now">Ready now</option>
+                    <option value="embedded" data-label="Embedded subtitles">Embedded in video</option>
+                    <option value="missing" data-label="Subtitles missing">Missing</option>
                 </select>
-            </label>
-            <button type="button" id="f-reset" class="btn btn-ghost btn-sm col-span-2 hidden sm:col-auto sm:mb-0.5"><i class="fas fa-xmark"></i> Clear filters</button>
+            </div>
+            <div class="mt-2 hidden flex-wrap items-center gap-1.5" data-active aria-label="Active filters"></div>
         </div>
         <div id="probe-status" class="hidden items-center gap-3 text-xs text-gray-500 dark:text-gray-400">
             <i class="fas fa-spinner fa-spin"></i>
@@ -92,9 +86,13 @@
     const list = $('movie-list');
     const rows = Array.from(list.children);
     const total = rows.length;
-    const groupSeg = $('f-group');
-    const f = Object.assign({ q: '', group: '', year: '', subs: '', sort: 'title', dir: 'asc' }, JSON.parse(localStorage.getItem(KEY) || '{}'));
+    const f = Object.assign({ q: '', filters: {}, sort: 'title', dir: 'asc' }, JSON.parse(localStorage.getItem(KEY) || '{}'));
     f.q = '';  // the search box starts empty on each visit
+    // Older versions saved one value per filter (group / year / subs).
+    if (f.group || f.year || f.subs) {
+        f.filters = { library: f.group ? [f.group] : [], year: f.year ? [f.year] : [], subs: f.subs ? [f.subs] : [] };
+    }
+    delete f.group; delete f.year; delete f.subs;
     // Older versions saved 'year-desc' / 'year-asc' from the sort dropdown.
     if (f.sort === 'year-desc' || f.sort === 'year-asc') { f.dir = f.sort.slice(5); f.sort = 'year'; }
     if (!['title', 'year', 'library', 'subs'].includes(f.sort)) f.sort = 'title';
@@ -108,12 +106,13 @@
         embedded: (s) => s === 'embedded',
         missing: (s) => s === 'image' || s === 'none',
     };
-    function yearMatch(y) {
-        if (!f.year) return true;
-        if (f.year === 'none') return !y;
+    function yearIs(v, y) {
+        if (v === 'none') return !y;
         if (!y) return false;
-        return f.year[0] === 'd' ? Math.floor(y / 10) * 10 === Number(f.year.slice(1)) : y === Number(f.year.slice(1));
+        return v[0] === 'd' ? Math.floor(y / 10) * 10 === Number(v.slice(1)) : y === Number(v.slice(1));
     }
+    // Several pills of one kind: any of them; different kinds: all.
+    const anyOf = (vals, test) => !vals || !vals.length || vals.some(test);
 
     // Sorting: click a header to sort by it, click it again to flip the direction. Rows without a value
     // (no year) stay at the bottom either way; ties fall back to title order.
@@ -158,13 +157,14 @@
 
     function apply() {
         const terms = JC.norm(f.q).split(' ').filter(Boolean);
-        const sub = subsMatch[f.subs] || subsMatch[''];
+        const fl = f.filters;
         let shown = 0, ready = 0, missing = 0;
         rows.forEach((r) => {
             const s = r.dataset.state;
             if (s === 'image' || s === 'none') missing++; else if (s !== 'unknown') ready++;
-            const ok = terms.every((t) => r.dataset.name.includes(t)) && (!f.group || r.dataset.group === f.group) &&
-                yearMatch(Number(r.dataset.year) || 0) && sub(s);
+            const y = Number(r.dataset.year) || 0;
+            const ok = terms.every((t) => r.dataset.name.includes(t)) && anyOf(fl.library, (g) => r.dataset.group === g) &&
+                anyOf(fl.year, (v) => yearIs(v, y)) && anyOf(fl.subs, (v) => (subsMatch[v] || subsMatch[''])(s));
             r.classList.toggle('hidden', !ok);
             if (ok) shown++;
         });
@@ -173,39 +173,14 @@
         if (missing) parts.push(missing.toLocaleString() + ' without usable subtitles');
         $('movie-summary').textContent = parts.join(' · ');
         $('movie-empty').classList.toggle('hidden', shown > 0);
-        $('f-reset').classList.toggle('hidden', !(f.q || f.group || f.year || f.subs));
         const { q, ...saved } = f;
         localStorage.setItem(KEY, JSON.stringify(saved));
     }
 
-    function syncControls() {
-        $('f-search').value = f.q;
-        $('f-year').value = [...$('f-year').options].some((o) => o.value === f.year) ? f.year : (f.year = '');
-        $('f-subs').value = f.subs;
-        if (groupSeg) {
-            if (![...groupSeg.children].some((b) => b.dataset.value === f.group)) f.group = '';
-            groupSeg.querySelectorAll('[data-value]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.value === f.group)));
-        }
-    }
-
     $('f-search').addEventListener('input', JC.debounce((e) => { f.q = e.target.value; apply(); }, 80));
-    $('f-year').addEventListener('change', (e) => { f.year = e.target.value; apply(); });
-    $('f-subs').addEventListener('change', (e) => { f.subs = e.target.value; apply(); });
-    if (groupSeg) groupSeg.addEventListener('click', (e) => {
-        const b = e.target.closest('[data-value]');
-        if (!b) return;
-        f.group = b.dataset.value;
-        syncControls();
-        apply();
-    });
-    $('f-reset').addEventListener('click', () => {
-        Object.assign(f, { q: '', group: '', year: '', subs: '' });  // sorting isn't a filter: it stays
-        syncControls();
-        apply();
-    });
+    // Sorting isn't a filter: "Clear all" leaves it alone.
+    JC.filterBar($('movie-filters'), { state: f.filters, onChange: (state) => { f.filters = state; apply(); } });
 
-    syncControls();
-    apply();
 
     const probe = $('probe-status');
     JC.watchSubtitleStates(list, apply, (data) => {

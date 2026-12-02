@@ -1,4 +1,5 @@
 import json
+import re
 
 from conftest import needs_ffmpeg, wait_for
 from jclipper.clips import clean_tags
@@ -43,7 +44,8 @@ def test_favorites_tags_and_filters(client, svc):
 
     page = client.get('/clips').get_data(as_text=True)
     assert '#kenobi' not in page and '#reactions' not in page  # tags are shown without a hash
-    assert 'data-fav-filter' in page and 'data-tag="reactions"' in page and 'data-tag-link="kenobi"' in page
+    assert 'data-filter-bar data-target="#clip-grid"' in page and 'data-add-fav' in page
+    assert '<option value="reactions">reactions (2)</option>' in page and 'data-tag-link="kenobi"' in page
     assert f'data-fav="1" data-tags="kenobi|reactions"' in page
 
     clip_page = client.get(f'/clips/{a}').get_data(as_text=True)
@@ -57,7 +59,10 @@ def test_favorites_tags_and_filters(client, svc):
     # Play on the board: the whole clip, or only its sound (GIFs have none).
     assert '<option value="play">Play here</option>' in board and '<option value="sound">Play sound only</option>' in board
     assert 'data-format="mp4" data-sound="1"' in board and 'data-format="gif" data-sound="0"' in board
-    assert 'data-fav="1"' in board  # favourites view by default once something is starred
+    # Clip type is a filter pill too (on the Board and the Clips page).
+    assert '<option value="gif" data-label="GIF">GIF (1)</option>' in board and 'data-add="format"' in page
+    assert 'data-filter-bar data-target="#board" data-default-fav' in board  # favourites by default once something is starred
+    assert 'data-title="Test Movie (2020)" data-year="2020"' in board
     # Un-starring is stored too.
     assert patch(client, url, {'favorite': False}).get_json()['favorite'] is False
     for name in (a, b):
@@ -77,3 +82,49 @@ def test_editor_output_controls(client, svc):
     for marker in ('id="sel-substyle"', 'data-subpos="top"', 'id="in-top-text"', 'id="chk-target"',
                    '<option value="50">50 MB (Nitro Basic)</option>', 'id="cap-top"'):
         assert marker in page, marker
+
+
+@needs_ffmpeg
+def test_clip_page_links_edit_a_copy_and_movie_filters(client, svc):
+    from urllib.parse import parse_qs, urlparse
+    import html as htmlmod
+    m = movie(svc, 'Test Movie')
+    r = post(client, '/api/jobs', dict(media_id=m.id, start='2', end='3', format='gif', scale=0.5, crf=30,
+                                       burn_subs=True, sub_offset=0.5, sub_position='top', top_text='TOP', bottom_text=''))
+    jid = r.get_json()['id']
+    job = wait_for(lambda: (lambda j: j if j['state'] in ('done', 'failed') else None)(
+        client.get(f'/api/jobs/{jid}').get_json()), timeout=120)
+    name = job['clip']
+    try:
+        page = client.get(f'/clips/{name}').get_data(as_text=True)
+        assert 'Edit as new clip' not in page and 'More from this movie' not in page
+        edit = htmlmod.unescape(re.search(r'href="([^"]+)"[^>]*>\s*<i class="fas fa-pen"></i> Edit a copy', page).group(1))
+        q = parse_qs(urlparse(edit).query)
+        assert urlparse(edit).path == f'/media/{m.id}/clip' and q['from'] == [name]
+        assert (q['start'], q['end']) == (['1.500'], ['2.500'])  # subtitle time; the editor re-applies the shift
+        assert 'New clip from this movie</a>' in page and f'href="/media/{m.id}"' in page
+        more = htmlmod.unescape(re.search(r'href="([^"]+)"[^>]*><i class="fas fa-film"></i> More clips from this movie', page).group(1))
+        assert parse_qs(urlparse(more).query) == {'title': ['Test Movie (2020)']}
+        # The editor opens with the clip's settings.
+        editor = client.get(edit).get_data(as_text=True)
+        settings = json.loads(re.search(r'settings: (\{.*?\}),', editor).group(1))
+        assert (settings['format'], settings['scale'], settings['crf'], settings['burn_subs'], settings['sub_offset'],
+                settings['sub_position'], settings['top_text']) == ('gif', 0.5, 30, True, 0.5, 'top', 'TOP')
+        assert 'settings: null' in client.get(f'/media/{m.id}/clip?start=1&end=2').get_data(as_text=True)
+        # Clips page: movie and year filters, and the data they match on.
+        clips = client.get('/clips').get_data(as_text=True)
+        assert '<option value="Test Movie (2020)">Test Movie (2020) (' in clips and '<option value="2020">2020</option>' in clips
+        assert 'data-title="Test Movie (2020)" data-year="2020"' in clips
+    finally:
+        svc.clips.delete(name)
+
+
+
+@needs_ffmpeg
+def test_board_includes_audio_clips(client, svc):
+    a = _make_clip(client, svc, '0.5', '1.5', 'mp3')
+    try:
+        board = client.get('/board').get_data(as_text=True)
+        assert f'{a}' in board and 'data-format="mp3" data-sound="1"' in board and 'fa-music' in board
+    finally:
+        svc.clips.delete(a)

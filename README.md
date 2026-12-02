@@ -53,7 +53,7 @@ The search index is built in the background after each scan; the first build rea
 #### Browsing
 Choose **Movies** or **TV Shows** (Show → Season → Episode). The library is scanned at startup; use **Rescan library** on the home page after adding media.
 
-The Movies page filters by library folder, **year** (single years or whole decades), and **subtitle availability**, and sorts by title, library, subtitle availability or year: click a column header to sort by it, and click it again to reverse. Season pages filter by subtitle availability too. Filters are remembered.
+The Movies page filters by library folder, **year** (single years or whole decades), and **subtitle availability** (pick from the **+** dropdowns; each choice becomes a removable pill, and several of one kind match any of them), and sorts by title, library, subtitle availability or year: click a column header to sort by it, and click it again to reverse. Season pages filter by subtitle availability too. Filters are remembered.
 
 #### Where subtitles come from
 1. **An `.srt` next to the video** (`Movie.srt` or `Movie.en.srt`; `DEFAULT_LANGUAGE` is preferred). This matches a Plex-style library layout.
@@ -92,11 +92,11 @@ The selection moves with the subtitles (it was picked from their times), and bur
 **Create clip** shows real progress with an ETA. You can cancel, reload, or leave the page: the clip still finishes and shows up under **Clips**.
 
 ### 4. Clips
-Each clip has its own page with a player, details, **Download**, **Share** (native share sheet on phones), **Edit as new clip**, and **Delete**. The **Clips** page lists everything newest first with thumbnails, search and format filters.
+Each clip has its own page with a player, details, **Download**, **Share** (native share sheet on phones), **Edit a copy** (the editor with the same range and settings; saves as a new clip), and **Delete**, plus **More clips from this movie** and **New clip from this movie**. The **Clips** page lists everything newest first with thumbnails and search. Filters (movie or show, year, type, tag, favourites) are added from dropdowns as removable pills: several of one kind match any of them, different kinds must all match, and the filters are kept in the page address. Clips being made show up first with a progress bar.
 
-Star clips (☆ on the thumbnail or the clip page) and give them **tags** (on the clip page; existing tags are suggested). The Clips page filters by favourites and by tag; tapping a tag on a card filters by it.
+Star clips (☆ on the thumbnail or the clip page) and give them **tags** (on the clip page; existing tags are suggested). The Clips page and the Board filter by favourites and by tag; tapping a tag on a card filters by it.
 
-**Board** (in the menu) is a reaction board for your phone: a tight grid of your favourites (or all clips, or one tag) where one tap does what you pick under **Tap to**: **Copy link** (with S3 configured), **Share** (the share sheet; only offered on devices that can share files, i.e. phones), **Download**, or **Open clip**. For Copy link, **Link expires** sets how long the link lasts (default: `SHARE_EXPIRY_DAYS`). Each copy sets the expiry to that from now, longer or shorter, on the same link, so changing it and copying again updates a link you've already shared. Both settings are remembered on each device. Add the Board to your home screen for one-tap reactions.
+**Board** (in the menu) is a reaction board for your phone: a tight grid of your clips, with the same filters as the Clips page (favourites by default once you've starred some), where one tap does what you pick under **Tap to**: **Copy link** (with S3 configured), **Play here** (plays in the tile; tap again to stop), **Play sound only** (a soundboard; audio clips are on the Board too), **Share** (the share sheet; only offered on devices that can share files, i.e. phones), **Download**, or **Open clip**. For Copy link, **Link expires** sets how long the link lasts (default: `SHARE_EXPIRY_DAYS`). Each copy sets the expiry to that from now, longer or shorter, on the same link, so changing it and copying again updates a link you've already shared. Both settings are remembered on each device. Add the Board to your home screen for one-tap reactions.
 
 ### 5. Share links (S3)
 The **Share link** panel on a clip page uploads the clip to its own folder in the bucket:

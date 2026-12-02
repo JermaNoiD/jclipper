@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% from '_macros.html' import empty_state, clip_data, fav_button with context %}
+{% from '_macros.html' import empty_state, clip_data, fav_button, filter_bar with context %}
 {% block title %}Reaction board{% endblock %}
 {% block content %}
 <main class="page-wide">
@@ -12,11 +12,8 @@
     </div>
 
     {% if clips %}
-    <div class="no-scrollbar -mx-4 mb-3 flex gap-2 overflow-x-auto px-4 pb-1" id="board-chips">
-        <button type="button" class="chip shrink-0" data-view="fav" aria-pressed="{{ 'true' if has_favorites else 'false' }}"><i class="fas fa-star mr-1 text-amber-500"></i>Favourites</button>
-        <button type="button" class="chip shrink-0" data-view="all" aria-pressed="{{ 'false' if has_favorites else 'true' }}">All</button>
-        {% for tag, n in tags %}<button type="button" class="chip shrink-0" data-view="tag" data-tag="{{ tag }}" aria-pressed="false"><i class="fas fa-tag mr-1 text-[10px] text-gray-400"></i>{{ tag }}</button>{% endfor %}
-    </div>
+    {# Favourites are shown by default once something is starred; remove the pill to see everything. #}
+    <div class="mb-3">{{ filter_bar(clips, tags, '#board', id='board-filters', default_fav=has_favorites) }}</div>
 
     <div class="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm" id="board-settings">
         <label class="flex items-center gap-2">
@@ -42,11 +39,15 @@
         {% endif %}
     </div>
 
-    <div id="board" class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5"{% if has_favorites %} data-fav="1"{% endif %}>
+    <div id="board" class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
         {% for clip in clips %}
-        <article class="board-tile group" data-name="{{ (clip.title ~ ' ' ~ clip.tags | join(' ')) | lower }}" data-fav="{{ '1' if clip.favorite else '0' }}" data-tags="{{ clip.tags | join('|') }}" data-clip="{{ clip_data(clip) }}" data-format="{{ clip.format }}" data-sound="{{ '0' if clip.format == 'gif' or 'silent' in clip.flags else '1' }}">
+        <article class="board-tile group" data-name="{{ (clip.title ~ ' ' ~ clip.tags | join(' ')) | lower }}" data-fav="{{ '1' if clip.favorite else '0' }}" data-tags="{{ clip.tags | join('|') }}" data-title="{{ clip.title }}" data-year="{{ clip.year or '' }}" data-clip="{{ clip_data(clip) }}" data-format="{{ clip.format }}" data-sound="{{ '0' if clip.format == 'gif' or 'silent' in clip.flags else '1' }}">
             <button type="button" class="absolute inset-0 z-0 block w-full" data-board-tap aria-label="{{ clip.title }}">
+                {% if clip.is_audio %}
+                <span class="flex h-full w-full items-center justify-center bg-gradient-to-br from-indigo-500 to-blue-700 text-white/80"><i class="fas fa-music text-3xl"></i></span>
+                {% else %}
                 <img src="{{ url_for('views.clip_thumb', name=clip.name) }}" alt="" loading="lazy" class="h-full w-full object-cover" onerror="this.remove()">
+                {% endif %}
                 <span class="board-title">{{ clip.title }}</span>
             </button>
             <span class="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-white">{{ clip.format }}</span>
@@ -68,17 +69,6 @@
 (function () {
     const board = document.getElementById('board');
     if (!board) return;
-    const chips = document.getElementById('board-chips');
-    chips.addEventListener('click', (e) => {
-        const chip = e.target.closest('[data-view]');
-        if (!chip) return;
-        chips.querySelectorAll('[data-view]').forEach((c) => c.setAttribute('aria-pressed', String(c === chip)));
-        board.dataset.fav = chip.dataset.view === 'fav' ? '1' : '';
-        board.dataset.tag = chip.dataset.view === 'tag' ? chip.dataset.tag : '';
-        stop();  // the playing tile may be filtered away
-        board.dispatchEvent(new Event('jc:filter'));
-    });
-
     // ----- what a tap does (remembered on this device) -----
     const actionSel = document.getElementById('board-action');
     const expirySel = document.getElementById('board-expiry');
@@ -165,6 +155,8 @@
         if (started && started.catch) started.catch((err) => { if (playing && playing.el === el && err.name !== 'AbortError') { stop(); JC.toast(err.message, 'error'); } });
         tick();
     }
+
+    board.addEventListener('jc:filter', stop);  // the playing tile may be filtered away
 
     board.addEventListener('click', async (e) => {
         const btn = e.target.closest('[data-board-tap]');

@@ -802,6 +802,7 @@
   // Resume tracking a job: opened from its Clips-page card (?job=), or started here before a reload.
   const fromCard = new URLSearchParams(location.search).get('job');
   const resume = fromCard || (() => { try { return sessionStorage.getItem(JOB_KEY); } catch (e) { return null; } })();
+  if (cfg.settings && !fromCard) showSettings(cfg.settings);  // 'Edit a copy' of a clip
   if (fromCard) {
     // Drop ?job= so a reload after it finishes doesn't point at an old job.
     const url = new URL(location.href);

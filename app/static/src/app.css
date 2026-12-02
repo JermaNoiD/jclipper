@@ -75,6 +75,13 @@
   .seg-btn:disabled { @apply opacity-40 cursor-not-allowed; }
 
   .chip { @apply rounded-full border border-gray-300 dark:border-gray-600 px-3 py-1 text-xs font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700; }
+  .filter-add { @apply w-auto min-w-0 max-w-[11rem] py-1.5 text-sm sm:max-w-xs; }
+  /* A toggle in the filter bar (Favourites), styled like the dropdowns next to it; greyed out while its pill is on. */
+  .filter-toggle { @apply inline-flex cursor-pointer items-center gap-1.5 text-left hover:bg-gray-50 dark:hover:bg-gray-700; }
+  .filter-toggle[aria-pressed="true"] { @apply opacity-60; }
+  .filter-pill { @apply inline-flex max-w-full items-center gap-1 rounded-full bg-blue-100 py-1 pl-2.5 pr-1 text-xs font-medium text-blue-800 dark:bg-blue-900/60 dark:text-blue-200; }
+  .filter-pill > span { @apply truncate; }
+  .filter-pill > button { @apply flex h-5 w-5 shrink-0 items-center justify-center rounded-full hover:bg-blue-200 dark:hover:bg-blue-800; }
   .chip[aria-pressed="true"] { @apply bg-gray-900 text-white border-gray-900 dark:bg-white dark:text-gray-900 dark:border-white; }
 
   .nav-link { @apply inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-gray-600 hover:bg-gray-200 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white; }

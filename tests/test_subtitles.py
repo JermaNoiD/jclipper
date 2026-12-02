@@ -124,8 +124,8 @@ def test_editor_redirects_until_subtitles_are_ready(client, svc):
 def test_movies_page_filters_and_states(client, svc):
     wait_for(lambda: not svc.subtitles.probing)
     html = client.get('/movies').get_data(as_text=True)
-    assert 'id="f-year"' in html and 'value="y2018"' in html and 'value="d2010"' in html
-    assert 'id="f-subs"' in html
+    assert 'data-add="year"' in html and 'value="y2018"' in html and 'value="d2010"' in html
+    assert 'data-add="subs"' in html and 'data-filter-bar id="movie-filters"' in html
     # Sorting is by column headers now, not a dropdown.
     assert 'id="f-sort"' not in html and 'data-sort-head' in html
     for key in ('title', 'subs', 'year'):

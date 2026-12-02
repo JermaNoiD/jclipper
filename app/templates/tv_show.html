@@ -1,17 +1,24 @@
 {% extends 'base.html' %}
-{% from '_macros.html' import breadcrumbs %}
+{% from '_macros.html' import breadcrumbs, search_box, empty_state %}
 {% block title %}{{ show.name }}{% endblock %}
 {% block content %}
 <main class="page">
     {{ breadcrumbs([('TV Shows', url_for('views.tv'))], show.name) }}
     <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h1 class="page-title">{{ show.name }}</h1>
+        <div>
+            <h1 class="page-title">{{ show.name }}</h1>
+            <span id="season-count" class="page-subtitle"></span>
+        </div>
         <a href="{{ url_for('views.search', kind='tv', show=show.id) }}" class="btn btn-primary"><i class="fas fa-magnifying-glass"></i> Search all subtitles</a>
     </div>
-    <div class="card overflow-hidden">
-        <ul class="list">
+    {# Same search panel as the Movies and TV Shows pages. #}
+    <section class="card card-body" aria-label="Search">
+        {{ search_box('Search seasons…', '#season-list', counter='#season-count', empty='#season-empty') }}
+    </section>
+    <div class="card mt-4 overflow-hidden">
+        <ul class="list" id="season-list">
             {% for season in show.seasons %}
-            <li>
+            <li data-name="{{ season.name | lower }}">
                 <a href="{{ url_for('views.tv_season', show_id=show.id, season_id=season.id) }}" class="list-row">
                     <i class="fas fa-folder text-gray-400"></i>
                     <span class="flex-1 font-medium">{{ season.name }}</span>
@@ -21,6 +28,7 @@
             </li>
             {% endfor %}
         </ul>
+        <div id="season-empty" class="hidden">{{ empty_state('fa-magnifying-glass', 'No seasons match your search') }}</div>
     </div>
 </main>
 {% endblock %}

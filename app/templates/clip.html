@@ -48,8 +48,8 @@
         <div class="card-body flex flex-wrap items-center gap-2">
             <a href="{{ url_for('views.clip_file', name=clip.name, download=1) }}" class="btn btn-primary"><i class="fas fa-download"></i> Download</a>
             <button type="button" class="btn btn-secondary" data-clip-action="share" data-requires-share data-busy-text="Preparing…"><i class="fas fa-share-nodes"></i> Share</button>
-            {% if source and clip.start is not none %}
-            <a href="{{ url_for('views.editor', media_id=source.id, start=clip.start | timestamp, end=clip.end | timestamp) }}" class="btn btn-secondary"><i class="fas fa-pen"></i> Edit as new clip</a>
+            {% if edit_url %}
+            <a href="{{ edit_url }}" class="btn btn-secondary" title="Open this clip in the editor with the same range and settings. Saves as a new clip; this one stays."><i class="fas fa-pen"></i> Edit a copy</a>
             {% endif %}
             <button type="button" class="btn btn-ghost ml-auto text-red-600 dark:text-red-400" data-clip-action="delete" data-redirect="{{ url_for('views.clips') }}"><i class="fas fa-trash"></i> Delete</button>
         </div>
@@ -115,7 +115,8 @@
 
     <div class="mt-4 flex flex-wrap gap-2">
         <a href="{{ url_for('views.clips') }}" class="btn btn-secondary"><i class="fas fa-arrow-left"></i> All clips</a>
-        {% if source %}<a href="{{ url_for('views.subtitles', media_id=source.id) }}" class="btn btn-secondary"><i class="fas fa-closed-captioning"></i> More from this {{ 'episode' if source.kind == 'episode' else 'movie' }}</a>{% endif %}
+        {% if not clip.supercut %}<a href="{{ url_for('views.clips', title=clip.title) }}" class="btn btn-secondary" title="Clips you've made from {{ clip.title }}"><i class="fas fa-film"></i> More clips from this {{ 'episode' if source and source.kind == 'episode' else 'movie' }}</a>{% endif %}
+        {% if source and not clip.supercut %}<a href="{{ url_for('views.subtitles', media_id=source.id) }}" class="btn btn-secondary" title="Pick new lines from {{ source.title }}"><i class="fas fa-scissors"></i> New clip from this {{ 'episode' if source.kind == 'episode' else 'movie' }}</a>{% endif %}
     </div>
 </main>
 {% endblock %}

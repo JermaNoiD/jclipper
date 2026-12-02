@@ -11,7 +11,12 @@
         </div>
         <a href="{{ url_for('views.search', kind='tv') }}" class="btn btn-secondary"><i class="fas fa-quote-left"></i> Search quotes in all TV</a>
     </div>
-    {{ search_box('Search shows…', '#show-list', counter='#show-count', empty='#show-empty') }}
+    {% if shows %}
+    {# Same search panel as the Movies page. #}
+    <section class="card card-body" aria-label="Search">
+        {{ search_box('Search shows…', '#show-list', counter='#show-count', empty='#show-empty') }}
+    </section>
+    {% endif %}
     <div class="card mt-4 overflow-hidden">
         {% if shows %}
         <ul class="list" id="show-list">

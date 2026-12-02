@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass, field
 
 from . import media as ff
-from .names import ParsedClipName, parse_clip_basename
+from .names import ParsedClipName, extract_year, parse_clip_basename
 
 log = logging.getLogger('jclipper.clips')
 
@@ -51,6 +51,25 @@ class Clip:
     @property
     def is_gif(self) -> bool:
         return self.format == 'gif'
+
+    @property
+    def year(self) -> int | None:
+        """Release year from the title ('Heat (1995)'), for the Clips page filter."""
+        return extract_year(self.title) if not self.supercut else None
+
+    @property
+    def edit_settings(self) -> dict:
+        """The settings it was made with, in the editor's terms ('Edit a copy'). Clips made before
+        v2.10 didn't record the timing shift, captions or subtitle position: those get the defaults."""
+        o = self.options or {}
+        return {
+            'format': self.format, 'scale': o.get('scale', 1.0), 'audio_index': o.get('audio_index', 0),
+            'crf': o.get('crf', 23), 'preset': o.get('preset', 'veryfast'), 'silent': bool(o.get('silent')),
+            'burn_subs': bool(o.get('burn_subs')), 'sub_offset': o.get('sub_offset') or 0.0,
+            'sub_style': o.get('sub_style') or 'classic', 'sub_position': o.get('sub_position') or 'bottom',
+            'top_text': o.get('top_text') or '', 'bottom_text': o.get('bottom_text') or '',
+            'target_mb': o.get('target_mb') or 0,
+        }
 
     @property
     def parsed(self) -> ParsedClipName:
