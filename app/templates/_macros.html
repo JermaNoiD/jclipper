@@ -19,19 +19,18 @@
     must all match. Wired up by JC.filterBar (app.js); `caller()` adds extra items to the controls row. -#}
 {% macro filter_bar(clips, tags, target, id='filters', default_fav=False) -%}
 {% set titles = clips | rejectattr('supercut') | map(attribute='title') | list %}
-{% set years = clips | map(attribute='year') | select | unique | sort(reverse=true) | list %}
 <div id="{{ id }}" data-filter-bar data-target="{{ target }}"{% if default_fav %} data-default-fav{% endif %}>
     <div class="flex flex-wrap items-center gap-2">
-        <select class="input filter-add" data-add="title" data-icon="fas fa-film" aria-label="Filter by movie or show">
-            <option value="">+ Movie or show</option>
-            {% for t in titles | unique | sort %}<option value="{{ t }}">{{ t }} ({{ titles | select('equalto', t) | list | length }})</option>{% endfor %}
-        </select>
-        {% if years %}
-        <select class="input filter-add" data-add="year" data-icon="far fa-calendar" aria-label="Filter by year">
-            <option value="">+ Year</option>
-            {% for y in years %}<option value="{{ y }}">{{ y }}</option>{% endfor %}
-        </select>
-        {% endif %}
+        {# Type to find a title (any word order, punctuation ignored), then pick it from the list. #}
+        <div class="relative" data-combo>
+            <input type="text" class="input filter-add" placeholder="+ Movie or show" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-label="Filter by movie or show">
+            <ul class="combo-list hidden" role="listbox" data-combo-list></ul>
+            <select data-add="title" data-icon="fas fa-film" hidden>
+                <option value=""></option>
+                {% for t in titles | unique | sort %}<option value="{{ t }}">{{ t }} ({{ titles | select('equalto', t) | list | length }})</option>{% endfor %}
+            </select>
+        </div>
+        <input type="text" class="input filter-add filter-year" data-add-text="year" data-icon="far fa-calendar" placeholder="+ Year" inputmode="numeric" autocomplete="off" enterkeyhint="done" aria-label="Filter by year: type a year (1994), a decade (1990s) or unknown" title="Type a year (1994), a decade (1990s) or &quot;unknown&quot;, then Enter">
         {% set formats = clips | map(attribute='format') | unique | sort | list %}
         {% if formats | length > 1 %}
         <select class="input filter-add" data-add="format" data-icon="fas fa-file-video" aria-label="Filter by clip type">

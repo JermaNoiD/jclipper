@@ -28,21 +28,7 @@
                     {% for g in groups %}<option value="{{ g }}" data-label="{{ g | capitalize }}">{{ g | capitalize }}</option>{% endfor %}
                 </select>
                 {% endif %}
-                <select class="input filter-add" data-add="year" data-icon="far fa-calendar" aria-label="Filter by year">
-                    <option value="">+ Year</option>
-                    {% set ns = namespace(decade=None) %}
-                    {% for y in years %}
-                        {% set d = (y // 10) * 10 %}
-                        {% if d != ns.decade %}
-                            {% if ns.decade is not none %}</optgroup>{% endif %}
-                            <optgroup label="{{ d }}s"><option value="d{{ d }}" data-label="{{ d }}s">All {{ d }}s</option>
-                            {% set ns.decade = d %}
-                        {% endif %}
-                        <option value="y{{ y }}">{{ y }}</option>
-                    {% endfor %}
-                    {% if ns.decade is not none %}</optgroup>{% endif %}
-                    <option value="none">Unknown year</option>
-                </select>
+                <input type="text" class="input filter-add filter-year" data-add-text="year" data-icon="far fa-calendar" placeholder="+ Year" inputmode="numeric" autocomplete="off" enterkeyhint="done" aria-label="Filter by year: type a year (1994), a decade (1990s) or unknown" title="Type a year (1994), a decade (1990s) or &quot;unknown&quot;, then Enter">
                 <select class="input filter-add" data-add="subs" data-icon="fas fa-closed-captioning" aria-label="Filter by subtitles">
                     <option value="">+ Subtitles</option>
                     <option value="available" data-label="Subtitles available">Available</option>
@@ -106,11 +92,6 @@
         embedded: (s) => s === 'embedded',
         missing: (s) => s === 'image' || s === 'none',
     };
-    function yearIs(v, y) {
-        if (v === 'none') return !y;
-        if (!y) return false;
-        return v[0] === 'd' ? Math.floor(y / 10) * 10 === Number(v.slice(1)) : y === Number(v.slice(1));
-    }
     // Several pills of one kind: any of them; different kinds: all.
     const anyOf = (vals, test) => !vals || !vals.length || vals.some(test);
 
@@ -164,7 +145,7 @@
             if (s === 'image' || s === 'none') missing++; else if (s !== 'unknown') ready++;
             const y = Number(r.dataset.year) || 0;
             const ok = terms.every((t) => r.dataset.name.includes(t)) && anyOf(fl.library, (g) => r.dataset.group === g) &&
-                anyOf(fl.year, (v) => yearIs(v, y)) && anyOf(fl.subs, (v) => (subsMatch[v] || subsMatch[''])(s));
+                anyOf(fl.year, (v) => JC.yearIs(v, y)) && anyOf(fl.subs, (v) => (subsMatch[v] || subsMatch[''])(s));
             r.classList.toggle('hidden', !ok);
             if (ok) shown++;
         });

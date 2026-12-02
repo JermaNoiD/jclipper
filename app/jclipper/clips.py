@@ -34,6 +34,7 @@ class Clip:
     tags: tuple = ()
     supercut: dict = field(default_factory=dict)  # {'lines': [{media_id, title, start, end}], 'skipped': [...]}
     thumb_at: float | None = None  # chosen thumbnail time (seconds into the clip); None = the default
+    lines: str = ''  # what's said in it (subtitle lines), shown in fine print and searchable
 
     @property
     def duration(self) -> float | None:
@@ -186,6 +187,7 @@ class ClipStore:
             tags=tuple(meta.get('tags') or ()),
             supercut=meta.get('supercut') or {},
             thumb_at=meta.get('thumb_at'),
+            lines=meta.get('lines') or '',
         )
 
     def list(self) -> list[Clip]:

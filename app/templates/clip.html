@@ -14,6 +14,7 @@
             <h1 class="page-title min-w-0 flex-1">{{ clip.title }}</h1>
             {{ fav_button(clip, 'fav-plain shrink-0') }}
         </div>
+        {% if clip.lines %}<p class="mt-1 text-sm italic text-gray-600 dark:text-gray-300">“{{ clip.lines }}”</p>{% endif %}
         <div class="mt-2 flex flex-wrap items-center gap-2">
             {{ format_badge(clip.format) }}
             {% if clip.start is not none %}<span class="badge font-mono">{{ clip.start | short_ts }} → {{ clip.end | short_ts }}</span>{% endif %}

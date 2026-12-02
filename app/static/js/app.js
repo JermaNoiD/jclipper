@@ -335,7 +335,7 @@
       const empty = document.querySelector(input.dataset.empty || '#nothing');
       const run = () => {
         const rows = Array.from(list.querySelectorAll('[data-name]'));  // live: cards can be added later
-        const terms = input.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+        const terms = JC.fold(input.value).split(' ').filter(Boolean);
         const group = list.dataset.group || '';
         const favOnly = list.dataset.fav === '1';
         const tag = list.dataset.tag || '';
@@ -345,10 +345,11 @@
         const anyOf = (vals, v) => !vals || !vals.length || vals.includes(v);
         let shown = 0;
         rows.forEach((row) => {
-          const name = row.dataset.name;
+          if (row.dataset.fold === undefined) row.dataset.fold = JC.fold(row.dataset.name);  // punctuation-blind
+          const name = row.dataset.fold;
           const ok = terms.every((t) => name.includes(t)) && (!group || row.dataset.group === group) &&
             (!favOnly || row.dataset.fav === '1') && (!tag || (row.dataset.tags || '').split('|').includes(tag)) &&
-            anyOf(f.title, row.dataset.title) && anyOf(f.year, row.dataset.year) && (!f.fav || row.dataset.fav === '1') &&
+            anyOf(f.title, row.dataset.title) && (!f.year || !f.year.length || f.year.some((v) => JC.yearIs(v, row.dataset.year))) && (!f.fav || row.dataset.fav === '1') &&
             anyOf(f.format, row.dataset.format) &&
             (!f.tag || !f.tag.length || (row.dataset.tags || '').split('|').some((t) => f.tag.includes(t)));
           row.classList.toggle('hidden', !ok);
@@ -363,21 +364,32 @@
     });
   });
 
-  // ----- filter bar: dropdowns add removable pills ------------------------------
-  // Markup: [data-filter-bar] holding <select data-add="<kind>" data-icon="fas fa-…"> (first option = prompt;
-  // option text is the pill label, minus a trailing "(count)"), an optional [data-add-fav] toggle, and a
-  // [data-active] row for the pills. Several pills of one kind mean "any of"; kinds combine with "and".
-  //   JC.filterBar(bar)               clip lists (filter_bar macro): filters [data-name] rows of
-  //                                   bar.dataset.target and keeps the state in the URL (?title=&tag=&fav=1)
-  //   JC.filterBar(bar, {state, onChange})  pages with their own matching/persistence (Movies)
+  // ----- filter bar: pick filters, each becomes a removable pill -----------------
+  // Markup ([data-filter-bar]):
+  //   <select data-add="<kind>" data-icon="…">       a dropdown (first option = prompt; option text is the
+  //                                                  pill label, minus a trailing "(count)")
+  //   [data-combo] holding <input> + hidden <select data-add>   type to find (fuzzy), pick from the list
+  //   <input data-add-text="year" data-icon="…">     type a year (1994), a decade (1990s) or "unknown"
+  //   [data-add-fav]                                 favourites toggle
+  //   [data-active]                                  where the pills go
+  // Several pills of one kind mean "any of"; kinds combine with "and".
+  //   JC.filterBar(bar)                      clip lists: filters [data-name] rows of bar.dataset.target and
+  //                                          keeps the state in the URL (?title=&tag=&year=&fav=1)
+  //   JC.filterBar(bar, {state, onChange})   pages with their own matching/persistence (Movies, seasons)
   JC.filterBar = function (bar, opts = {}) {
     const active = bar.querySelector('[data-active]');
     const favBtn = bar.querySelector('[data-add-fav]');
     const selects = Array.from(bar.querySelectorAll('select[data-add]'));
-    const KINDS = selects.map((s) => s.dataset.add);
-    const sel = (k) => selects.find((s) => s.dataset.add === k);
-    const option = (k, v) => [...sel(k).options].find((o) => o.value === v && v);
-    const label = (k, v) => { const o = option(k, v); return o ? (o.dataset.label || o.textContent.replace(/\s*\(\d+\)$/, '')) : v; };
+    const texts = Array.from(bar.querySelectorAll('input[data-add-text]'));
+    const KINDS = selects.map((s) => s.dataset.add).concat(texts.map((t) => t.dataset.addText));
+    const control = (k) => selects.find((s) => s.dataset.add === k) || texts.find((t) => t.dataset.addText === k);
+    const option = (k, v) => { const c = control(k); return c && c.tagName === 'SELECT' ? [...c.options].find((o) => o.value === v && v) : null; };
+    const valid = (k, v) => (control(k).tagName === 'SELECT' ? !!option(k, v) : k !== 'year' || JC.yearLabel(v) !== null);
+    const label = (k, v) => {
+      if (k === 'year') return JC.yearLabel(v) || v;
+      const o = option(k, v);
+      return o ? (o.dataset.label || o.textContent.replace(/\s*\(\d+\)$/, '')) : v;
+    };
     const state = { fav: false };
     KINDS.forEach((k) => { state[k] = []; });
     const list = bar.dataset.target ? document.querySelector(bar.dataset.target) : null;
@@ -385,10 +397,10 @@
     if (urlMode) {
       const params = new URLSearchParams(location.search);
       const fromUrl = KINDS.some((k) => params.has(k)) || params.has('fav');
-      KINDS.forEach((k) => { state[k] = params.getAll(k).filter((v) => option(k, v)); });
+      KINDS.forEach((k) => { state[k] = params.getAll(k).filter((v) => valid(k, v)); });
       state.fav = fromUrl ? params.get('fav') === '1' : bar.hasAttribute('data-default-fav');
     } else if (opts.state) {
-      KINDS.forEach((k) => { state[k] = (opts.state[k] || []).filter((v) => option(k, v)); });
+      KINDS.forEach((k) => { state[k] = (opts.state[k] || []).filter((v) => valid(k, v)); });
       state.fav = !!opts.state.fav;
     }
 
@@ -411,7 +423,7 @@
     function apply() {
       active.textContent = '';
       KINDS.forEach((k) => state[k].forEach((v) => active.appendChild(
-        pill(label(k, v), sel(k).dataset.icon, () => { state[k] = state[k].filter((x) => x !== v); apply(); }))));
+        pill(label(k, v), control(k).dataset.icon, () => { state[k] = state[k].filter((x) => x !== v); apply(); }))));
       if (state.fav) active.appendChild(pill('Favourites', 'fas fa-star text-amber-500', () => { state.fav = false; apply(); }));
       if (count() > 1) {
         const clear = document.createElement('button');
@@ -424,7 +436,7 @@
       active.classList.toggle('hidden', !count());
       active.classList.toggle('flex', !!count());
       if (favBtn) favBtn.setAttribute('aria-pressed', String(state.fav));
-      KINDS.forEach((k) => [...sel(k).options].forEach((o) => { o.disabled = !!o.value && state[k].includes(o.value); }));
+      selects.forEach((sel) => [...sel.options].forEach((o) => { o.disabled = !!o.value && state[sel.dataset.add].includes(o.value); }));
       if (urlMode) {
         list.dataset.filters = JSON.stringify(state);
         const url = new URL(location.href);
@@ -448,7 +460,78 @@
       },
       clear() { KINDS.forEach((k) => { state[k] = []; }); state.fav = false; apply(); },
     };
-    selects.forEach((s) => s.addEventListener('change', () => { api.add(s.dataset.add, s.value); s.value = ''; }));
+    // Plain dropdowns (not the hidden ones behind a type-to-find box).
+    selects.filter((s) => !s.closest('[data-combo]')).forEach((s) => s.addEventListener('change', () => { api.add(s.dataset.add, s.value); s.value = ''; }));
+    // Type-to-find: fuzzy matches from the hidden dropdown's options, pick one with a click or Enter.
+    bar.querySelectorAll('[data-combo]').forEach((combo) => {
+      const input = combo.querySelector('input');
+      const sel = combo.querySelector('select[data-add]');
+      const box = combo.querySelector('[data-combo-list]');
+      const kind = sel.dataset.add;
+      const items = [...sel.options].filter((o) => o.value).map((o) => ({ value: o.value, text: o.textContent, key: JC.fold(o.dataset.label || o.textContent) }));
+      let shown = [], cursor = 0;
+      function close() { box.classList.add('hidden'); input.setAttribute('aria-expanded', 'false'); }
+      function draw() {
+        const q = JC.fold(input.value).split(' ').filter(Boolean);
+        shown = items.filter((it) => !state[kind].includes(it.value) && JC.fuzzyMatch(q, it.key));
+        if (q.length) shown.sort((a, b) => (b.key.startsWith(q.join(' ')) - a.key.startsWith(q.join(' '))) || a.key.localeCompare(b.key));
+        shown = shown.slice(0, 8);
+        cursor = Math.min(cursor, Math.max(0, shown.length - 1));
+        box.textContent = '';
+        if (!shown.length) {
+          const li = document.createElement('li');
+          li.className = 'combo-empty';
+          li.textContent = items.length ? 'No match' : 'Nothing to filter yet';
+          box.appendChild(li);
+        }
+        shown.forEach((it, i) => {
+          const li = document.createElement('li');
+          li.className = 'combo-item' + (i === cursor ? ' combo-active' : '');
+          li.setAttribute('role', 'option');
+          li.textContent = it.text;
+          li.addEventListener('mousedown', (e) => { e.preventDefault(); pick(it); });  // before the input blurs
+          box.appendChild(li);
+        });
+        box.classList.remove('hidden');
+        input.setAttribute('aria-expanded', 'true');
+      }
+      function pick(it) { api.add(kind, it.value); input.value = ''; cursor = 0; close(); input.blur(); }
+      input.addEventListener('input', () => { cursor = 0; draw(); });
+      input.addEventListener('focus', draw);
+      input.addEventListener('blur', close);
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (box.classList.contains('hidden')) { draw(); return; }
+          cursor = (cursor + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % Math.max(1, shown.length);
+          draw();
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          if (shown[cursor]) pick(shown[cursor]);
+        } else if (e.key === 'Escape') {
+          close();
+        }
+      });
+    });
+    // Typed year: 1994, 1990s / 90s, or "unknown".
+    texts.forEach((t) => {
+      const commit = () => {
+        const raw = t.value.trim();
+        if (!raw) return;
+        const v = JC.parseYear(raw);
+        if (!v) {
+          t.classList.add('input-invalid');
+          t.title = 'Type a year (1994), a decade (1990s) or "unknown"';
+          return;
+        }
+        t.classList.remove('input-invalid');
+        t.value = '';
+        api.add(t.dataset.addText, v);
+      };
+      t.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } });
+      t.addEventListener('change', commit);
+      t.addEventListener('input', () => t.classList.remove('input-invalid'));
+    });
     if (favBtn) favBtn.addEventListener('click', () => { state.fav = !state.fav; apply(); });
     if (list) list.addEventListener('click', (e) => {  // tags on cards add a tag filter
       const t = e.target.closest('[data-tag-link]');
@@ -459,6 +542,38 @@
     });
     apply();
     return api;
+  };
+
+  // Text for matching: lower case, no accents or apostrophes, other punctuation as spaces
+  // ("The 40-Year-Old Virgin" -> "the 40 year old virgin", "you're" -> "youre").
+  JC.fold = (text) => String(text || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/['\u2019]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  // Every query word starts a word of the text, in any order ("40 year virgin" finds "the 40 year old virgin").
+  JC.fuzzyMatch = (words, folded) => {
+    const have = folded.split(' ');
+    return words.every((w) => have.some((h) => h.startsWith(w)));
+  };
+  // Year filters: 'y1994', 'd1990' (the 1990s) or 'none' (unknown).
+  JC.parseYear = (raw) => {
+    const t = String(raw).trim().toLowerCase();
+    let m;
+    if (/^(unknown|none|no year|\?)$/.test(t)) return 'none';
+    if ((m = t.match(/^((?:19|20)\d)0'?s$/))) return 'd' + m[1] + '0';
+    if ((m = t.match(/^'?(\d)0'?s$/))) return 'd' + (Number(m[1]) >= 3 ? '19' : '20') + m[1] + '0';
+    if ((m = t.match(/^((?:18|19|20)\d\d)$/))) return 'y' + m[1];
+    return null;
+  };
+  JC.yearLabel = (v) => {
+    if (v === 'none') return 'Unknown year';
+    if (/^d\d{4}$/.test(v)) return v.slice(1) + 's';
+    if (/^y\d{4}$/.test(v)) return v.slice(1);
+    return null;
+  };
+  JC.yearIs = (v, y) => {
+    y = Number(y) || 0;
+    if (v === 'none') return !y;
+    if (!y) return false;
+    return v[0] === 'd' ? Math.floor(y / 10) * 10 === Number(v.slice(1)) : y === Number(v.slice(1));
   };
   document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('[data-filter-bar][data-target]').forEach((bar) => JC.filterBar(bar));

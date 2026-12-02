@@ -23,7 +23,7 @@ from .bazarr import Bazarr
 from .search import SearchIndex
 from .sync import QuickSync
 
-__version__ = '2.11.0'
+__version__ = '2.12.0'
 
 log = logging.getLogger('jclipper')
 
@@ -107,7 +107,7 @@ def create_app(config: Config | None = None, scan: bool = True) -> Flask:
         config=config,
         library=library,
         clips=clips,
-        jobs=JobManager(config, clips, nvenc),
+        jobs=JobManager(config, clips, nvenc, library),
         previews=PreviewManager(config, nvenc),
         s3=S3Uploader(config, clips),
         subtitles=subtitles,
@@ -121,6 +121,10 @@ def create_app(config: Config | None = None, scan: bool = True) -> Flask:
              ','.join(config.tv_dirs), config.output_dir, 'on' if config.s3_enabled else 'off',
              'on' if config.bazarr_enabled else 'off', nvenc)
     if scan:
+        # Clips made before their spoken lines were saved get them from the subtitles (in the background).
+        from .jobs import backfill_lines
+        svc.library.on_scanned.append(lambda lib: threading.Thread(
+            target=backfill_lines, args=(svc.clips, lib), name='lines-backfill', daemon=True).start())
         svc.library.scan()
 
     _register_template_helpers(app)

@@ -1,6 +1,6 @@
 {# One Clips-page card. Also served alone by /clips/<name>/card, to replace a finished job's placeholder. #}
 {% from '_macros.html' import clip_data, format_badge, share_badge, fav_button with context %}
-<article class="card group relative flex flex-col overflow-hidden" data-name="{{ (clip.title ~ ' ' ~ clip.name ~ ' ' ~ clip.format ~ ' ' ~ clip.tags | join(' ')) | lower }}" data-group="{{ clip.format }}" data-format="{{ clip.format }}" data-fav="{{ '1' if clip.favorite else '0' }}" data-tags="{{ clip.tags | join('|') }}" data-title="{{ clip.title }}" data-year="{{ clip.year or '' }}" data-clip="{{ clip_data(clip) }}">
+<article class="card group relative flex flex-col overflow-hidden" data-name="{{ (clip.title ~ ' ' ~ clip.name ~ ' ' ~ clip.format ~ ' ' ~ clip.tags | join(' ') ~ ' ' ~ clip.lines) | lower }}" data-group="{{ clip.format }}" data-format="{{ clip.format }}" data-fav="{{ '1' if clip.favorite else '0' }}" data-tags="{{ clip.tags | join('|') }}" data-title="{{ clip.title }}" data-year="{{ clip.year or '' }}" data-clip="{{ clip_data(clip) }}">
     {{ fav_button(clip, 'absolute right-2 top-2 z-10') }}
     <a href="{{ url_for('views.clip', name=clip.name) }}" class="relative block aspect-video bg-gray-200 dark:bg-gray-900">
         {% if clip.is_audio %}
@@ -14,6 +14,13 @@
     </a>
     <div class="flex flex-1 flex-col gap-1 p-3">
         <a href="{{ url_for('views.clip', name=clip.name) }}" class="line-clamp-2 font-medium hover:underline" title="{{ clip.title }}">{{ clip.title }}</a>
+        {% if clip.lines %}
+        {# What's said: one line, tap to unfold the rest (some quotes are long). #}
+        <details class="clip-lines">
+            <summary><i class="fas fa-quote-left mr-1 text-[9px] text-gray-400" aria-hidden="true"></i><span class="clip-lines-preview">{{ clip.lines }}</span><span class="clip-lines-hide">Hide quote</span></summary>
+            <p class="mt-1">“{{ clip.lines }}”</p>
+        </details>
+        {% endif %}
         <div class="flex flex-wrap items-center gap-1">{{ share_badge(clip) }}{% for t in clip.tags %}<button type="button" class="tag" data-tag-link="{{ t }}">{{ t }}</button>{% endfor %}</div>
         <p class="hint">
             {% if clip.start is not none %}<span class="font-mono">{{ clip.start | short_ts }}</span> · {% endif %}{% if clip.resolution %}{{ clip.resolution }} · {% endif %}{{ clip.size | filesize }} · <span title="{{ clip.created | datetime }}">{{ clip.created | timeago }}</span>

@@ -88,10 +88,38 @@ class Job:
         }
 
 
+MAX_LINES_CHARS = 600
+
+
+def spoken_lines(cues, start: float, end: float) -> str:
+    """The subtitle lines said between start and end (subtitle time), as one line of text."""
+    said = [' '.join(c.text.split()) for c in cues if c.end > start + 0.05 and c.start < end - 0.05]
+    text = ' / '.join(t for t in said if t)
+    return text if len(text) <= MAX_LINES_CHARS else text[:MAX_LINES_CHARS - 1].rstrip() + '…'
+
+
+def backfill_lines(clips, library) -> int:
+    """Record the spoken lines of clips made before they were saved (runs after each library scan)."""
+    done = 0
+    for clip in clips.list():
+        if clip.supercut or clip.start is None or not clip.media_id or 'lines' in clips.read_meta(clip.name):
+            continue
+        media = library.get(clip.media_id)
+        if not media or not media.srt:
+            continue  # e.g. subtitles not extracted yet: try again after the next scan
+        shift = (clip.options or {}).get('sub_offset') or 0.0
+        clips.update_meta(clip.name, lines=spoken_lines(library.cues(media), clip.start - shift, clip.end - shift))
+        done += 1
+    if done:
+        log.info('Recorded the spoken lines of %d older clip(s)', done)
+    return done
+
+
 class JobManager:
-    def __init__(self, config, clips, nvenc: bool = False):
+    def __init__(self, config, clips, nvenc: bool = False, library=None):
         self.config = config
         self.clips = clips
+        self.library = library  # for the clip's spoken lines
         self.nvenc = nvenc  # MP4 clips encode like editor previews: GPU first when there is one, then CPU
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
@@ -264,7 +292,12 @@ class JobManager:
                 raise ff.FFmpegError('Encoded clip is missing its audio track.', job.log)
 
         name = self.clips.unique_name(stem, opts.format)
+        lines = ''
+        if self.library is not None:
+            shift = opts.sub_offset or 0.0
+            lines = spoken_lines(self.library.cues(media), job.start - shift, job.end - shift)
         meta = {
+            'lines': lines,
             'title': media.title,
             'media_id': media.id,
             'source': media.path,

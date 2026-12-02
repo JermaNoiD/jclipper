@@ -83,8 +83,7 @@ def home():
 def movies():
     lib = services().library
     groups = sorted({m.group for m in lib.movies if m.group})
-    years = sorted({m.year for m in lib.movies if m.year}, reverse=True)
-    return render_template('movies.html', movies=lib.movies, groups=groups, years=years)
+    return render_template('movies.html', movies=lib.movies, groups=groups)
 
 
 @bp.route('/search')

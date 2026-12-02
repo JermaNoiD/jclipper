@@ -41,14 +41,14 @@
 
     <div id="board" class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
         {% for clip in clips %}
-        <article class="board-tile group" data-name="{{ (clip.title ~ ' ' ~ clip.tags | join(' ')) | lower }}" data-fav="{{ '1' if clip.favorite else '0' }}" data-tags="{{ clip.tags | join('|') }}" data-title="{{ clip.title }}" data-year="{{ clip.year or '' }}" data-clip="{{ clip_data(clip) }}" data-format="{{ clip.format }}" data-sound="{{ '0' if clip.format == 'gif' or 'silent' in clip.flags else '1' }}">
+        <article class="board-tile group" data-name="{{ (clip.title ~ ' ' ~ clip.tags | join(' ') ~ ' ' ~ clip.lines) | lower }}" data-fav="{{ '1' if clip.favorite else '0' }}" data-tags="{{ clip.tags | join('|') }}" data-title="{{ clip.title }}" data-year="{{ clip.year or '' }}" data-clip="{{ clip_data(clip) }}" data-format="{{ clip.format }}" data-sound="{{ '0' if clip.format == 'gif' or 'silent' in clip.flags else '1' }}">
             <button type="button" class="absolute inset-0 z-0 block w-full" data-board-tap aria-label="{{ clip.title }}">
                 {% if clip.is_audio %}
                 <span class="flex h-full w-full items-center justify-center bg-gradient-to-br from-indigo-500 to-blue-700 text-white/80"><i class="fas fa-music text-3xl"></i></span>
                 {% else %}
                 <img src="{{ url_for('views.clip_thumb', name=clip.name, v=clip.thumb_version) }}" alt="" loading="lazy" class="h-full w-full object-cover" onerror="this.remove()">
                 {% endif %}
-                <span class="board-title">{{ clip.title }}</span>
+                <span class="board-title"><span class="line-clamp-2">{{ clip.title }}</span>{% if clip.lines %}<span class="board-lines">“{{ clip.lines }}”</span>{% endif %}</span>
             </button>
             <span class="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-white">{{ clip.format }}</span>
             {{ fav_button(clip, 'absolute right-1.5 top-1.5 z-10 h-8 w-8') }}

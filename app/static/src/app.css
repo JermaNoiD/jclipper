@@ -79,6 +79,22 @@
   /* A toggle in the filter bar (Favourites), styled like the dropdowns next to it; greyed out while its pill is on. */
   .filter-toggle { @apply inline-flex cursor-pointer items-center gap-1.5 text-left hover:bg-gray-50 dark:hover:bg-gray-700; }
   .filter-toggle[aria-pressed="true"] { @apply opacity-60; }
+  .filter-year { @apply w-24; }
+  .input-invalid { @apply border-red-500 ring-2 ring-red-500/40; }
+  /* Type-to-find list under a filter box. */
+  .combo-list { @apply absolute left-0 top-full z-30 mt-1 max-h-72 w-max min-w-full max-w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 text-sm shadow-lg dark:border-gray-700 dark:bg-gray-800; }
+  .combo-item { @apply cursor-pointer truncate px-3 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-700; }
+  .combo-item.combo-active { @apply bg-blue-50 text-blue-800 dark:bg-blue-900/50 dark:text-blue-100; }
+  .combo-empty { @apply px-3 py-1.5 text-gray-500 dark:text-gray-400; }
+  /* What's said in a clip, in fine print under its title (searchable). */
+  .clip-lines { @apply text-[11px] italic leading-snug text-gray-500 dark:text-gray-400; }
+  .clip-lines > summary { @apply flex cursor-pointer list-none items-baseline hover:text-gray-700 dark:hover:text-gray-200; }
+  .clip-lines > summary::-webkit-details-marker { display: none; }
+  .clip-lines-preview { @apply min-w-0 flex-1 truncate; }
+  .clip-lines-hide { @apply hidden not-italic; }
+  .clip-lines[open] .clip-lines-preview { @apply hidden; }
+  .clip-lines[open] .clip-lines-hide { @apply inline; }
+  .board-lines { @apply mt-0.5 line-clamp-1 text-[9px] font-normal italic leading-tight text-white/75; }
   .filter-pill { @apply inline-flex max-w-full items-center gap-1 rounded-full bg-blue-100 py-1 pl-2.5 pr-1 text-xs font-medium text-blue-800 dark:bg-blue-900/60 dark:text-blue-200; }
   .filter-pill > span { @apply truncate; }
   .filter-pill > button { @apply flex h-5 w-5 shrink-0 items-center justify-center rounded-full hover:bg-blue-200 dark:hover:bg-blue-800; }
@@ -122,7 +138,7 @@
 
   /* Reaction board tiles */
   .board-tile { @apply relative aspect-video overflow-hidden rounded-lg bg-gray-300 shadow-sm dark:bg-gray-800; }
-  .board-title { @apply absolute inset-x-0 bottom-0 line-clamp-2 bg-gradient-to-t from-black/85 via-black/50 to-transparent px-2 pb-1.5 pt-5 text-left text-xs font-semibold leading-tight text-white; }
+  .board-title { @apply absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/50 to-transparent px-2 pb-1.5 pt-5 text-left text-xs font-semibold leading-tight text-white; }
   .board-flash { @apply pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-green-600/85 px-2 text-center text-sm leading-tight font-semibold text-white opacity-0 transition-opacity; }
   .board-tile.flashing .board-flash { @apply opacity-100; }
   /* Playing on the board: video/GIF over the thumbnail, a sound badge and a progress line. */

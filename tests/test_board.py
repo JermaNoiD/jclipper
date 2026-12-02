@@ -113,7 +113,7 @@ def test_clip_page_links_edit_a_copy_and_movie_filters(client, svc):
         assert 'settings: null' in client.get(f'/media/{m.id}/clip?start=1&end=2').get_data(as_text=True)
         # Clips page: movie and year filters, and the data they match on.
         clips = client.get('/clips').get_data(as_text=True)
-        assert '<option value="Test Movie (2020)">Test Movie (2020) (' in clips and '<option value="2020">2020</option>' in clips
+        assert '<option value="Test Movie (2020)">Test Movie (2020) (' in clips and 'data-combo' in clips and 'data-add-text="year"' in clips
         assert 'data-title="Test Movie (2020)" data-year="2020"' in clips
     finally:
         svc.clips.delete(name)
@@ -161,3 +161,28 @@ def test_choose_the_thumbnail_frame(client, svc):
     finally:
         for n in (a, g, s):
             svc.clips.delete(n)
+
+
+@needs_ffmpeg
+def test_clips_remember_what_is_said(client, svc):
+    from jclipper.jobs import backfill_lines, spoken_lines
+    a = _make_clip(client, svc, '1.8', '4.6')  # "General Kenobi! You are a bold one." and "Kill him."
+    try:
+        assert svc.clips.get(a).lines == 'General Kenobi! You are a bold one. / Kill him.'
+        clips = client.get('/clips').get_data(as_text=True)
+        assert '<span class="clip-lines-preview">General Kenobi! You are a bold one. / Kill him.</span>' in clips  # folds open
+        assert '“General Kenobi! You are a bold one. / Kill him.”' in client.get(f'/clips/{a}').get_data(as_text=True)
+        assert 'general kenobi! you are a bold one. / kill him.' in clips  # in the searchable data-name
+        assert 'class="board-lines">“General Kenobi!' in client.get('/board?fav=0').get_data(as_text=True)
+        # Older clips (no 'lines' saved) get them from the subtitles after a scan.
+        meta = svc.clips.read_meta(a)
+        meta.pop('lines')
+        svc.clips.write_meta(a, meta)
+        assert backfill_lines(svc.clips, svc.library) == 1 and svc.clips.get(a).lines.startswith('General Kenobi!')
+        assert backfill_lines(svc.clips, svc.library) == 0  # only once
+        # Lines touching the range by less than 0.05s don't count; long text is cut.
+        cues = svc.library.cues(svc.library.get(svc.clips.get(a).media_id))
+        assert spoken_lines(cues, 1.46, 1.99) == ''
+        assert spoken_lines(cues, 0, 5) == 'Hello there. / General Kenobi! You are a bold one. / Kill him.'
+    finally:
+        svc.clips.delete(a)
