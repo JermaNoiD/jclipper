@@ -4,7 +4,7 @@
 @media (prefers-color-scheme: dark) { :root { --bg:#111827; --card:#1f2937; --border:#374151; --text:#f3f4f6; --muted:#9ca3af; --badge:#374151; --btn2:#374151; --btn2h:#4b5563; } }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
-body.jc-enhanced { min-height: 100vh; display: block; background: var(--bg); color: var(--text); font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased;
+body.jc-enhanced { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .jc-header { display: flex; align-items: center; gap: .5rem; max-width: 56rem; margin: 0 auto; padding: .9rem 1rem; font-weight: 600; letter-spacing: -.01em; }
 .jc-header svg { width: 1.25rem; height: 1.25rem; color: #3b82f6; }
@@ -33,6 +33,12 @@ body.jc-enhanced { min-height: 100vh; display: block; background: var(--bg); col
 .jc-hidden { display: none !important; }
 .jc-expiry { margin-left: auto; font-size: .75rem; color: var(--muted); }
 .jc-expired { padding: 3rem 1rem; text-align: center; color: var(--muted); }
-.jc-footer { max-width: 56rem; margin: 0 auto; padding: 0 1rem 2rem; font-size: .75rem; color: var(--muted); }
+.jc-header, .jc-main, .jc-footer { width: 100%; }
+.jc-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem 1rem; max-width: 56rem; margin: auto auto 0; padding: 0 1rem 2rem; font-size: .75rem; color: var(--muted); }
+.jc-links { display: flex; align-items: center; margin-right: -.5rem; }
+.jc-links a { display: inline-flex; padding: .5rem; border-radius: .5rem; color: inherit; transition: background-color .15s, color .15s; }
+.jc-links a:hover { background: var(--btn2); color: var(--text); }
+.jc-links a:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+.jc-links svg { display: block; width: 1rem; height: 1rem; }
 .jc-toast { position: fixed; left: 50%; bottom: 1.25rem; transform: translateX(-50%) translateY(200%); background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: .5rem; padding: .6rem 1rem; font-size: .875rem; box-shadow: 0 10px 25px rgb(0 0 0 / .25); transition: transform .2s; }
 .jc-toast.jc-show { transform: translateX(-50%) translateY(0); }

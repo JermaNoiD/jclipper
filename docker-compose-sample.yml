@@ -18,6 +18,14 @@ services:
       # host's own disk, not an NFS/SMB share, and every JClipper container needs its own. A named
       # volume (below) is always local; a host path works too if it's on a local disk.
       - jclipper-data:/data
+    # Optional: NVIDIA GPU for faster previews and MP4 clips (needs the NVIDIA Container Toolkit on the host).
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
 
 volumes:
   jclipper-data:

@@ -35,6 +35,7 @@ class Job:
     error: str = ''
     log: str = ''
     clip_name: str = ''
+    encoder: str = ''  # 'gpu' | 'cpu' while/after encoding (MP4)
     created: float = field(default_factory=time.time)
     started: float = 0.0
     finished: float = 0.0
@@ -72,6 +73,7 @@ class Job:
             'length': round(self.duration, 2),
             'created': self.created,
             'started': self.started or None,
+            'encoder': self.encoder or None,
             'state': self.state,
             'progress': round(self.progress * 100, 1),
             'eta': round(self.eta) if self.eta is not None else None,
@@ -87,9 +89,10 @@ class Job:
 
 
 class JobManager:
-    def __init__(self, config, clips):
+    def __init__(self, config, clips, nvenc: bool = False):
         self.config = config
         self.clips = clips
+        self.nvenc = nvenc  # MP4 clips encode like editor previews: GPU first when there is one, then CPU
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
         self._slots = threading.Semaphore(config.max_concurrent_jobs)
@@ -215,6 +218,7 @@ class JobManager:
         def on_progress(p):
             job.progress = p
 
+        encoders = ff.video_encoders(self.nvenc) if opts.format == 'mp4' else ['cpu']
         attempt = 0
         while True:
             attempt += 1
@@ -222,16 +226,26 @@ class JobManager:
             if video:
                 width, height = ff.scaled_size(info, opts.scale) if opts.scale < 1.0 else (info.width, info.height)
             subtitle_file = self._text_track(media, job, opts, work_dir, width, height, burn, captions)
-            cmd = ff.build_clip_command(media.path, tmp_out, job.start, job.duration, info, opts,
-                                        subtitle_file=subtitle_file, gif_fps=self.config.gif_fps)
-            proc = ff.FFmpegProcess(cmd, job.duration, on_progress, log_lines=self.config.ffmpeg_log)
-            job._proc = proc
-            if job._cancel:
-                raise ff.Cancelled()
-            try:
-                proc.run()
-            finally:
-                job.log = proc.log_text
+            # Same as editor previews: try each encoder in turn (GPU first), keep the first that works.
+            for encoder in list(encoders):
+                cmd = ff.build_clip_command(media.path, tmp_out, job.start, job.duration, info, opts,
+                                            subtitle_file=subtitle_file, gif_fps=self.config.gif_fps, encoder=encoder)
+                proc = ff.FFmpegProcess(cmd, job.duration, on_progress, log_lines=self.config.ffmpeg_log)
+                job._proc = proc
+                job.encoder = encoder
+                if job._cancel:
+                    raise ff.Cancelled()
+                try:
+                    proc.run()
+                    break
+                except ff.FFmpegError as e:
+                    if encoder == encoders[-1]:
+                        raise
+                    log.warning('Clip render (%s) failed for job %s: %s', encoder, job.id[:8], e)
+                    encoders.remove(encoder)  # e.g. all NVENC sessions busy: later size passes skip it too
+                    job.progress = 0.0
+                finally:
+                    job.log = proc.log_text
             if not os.path.exists(tmp_out) or os.path.getsize(tmp_out) == 0:
                 raise ff.FFmpegError('FFmpeg finished but produced an empty file.', job.log)
             size = os.path.getsize(tmp_out)
@@ -264,6 +278,7 @@ class JobManager:
                 'preset': opts.preset, 'silent': opts.silent, 'burn_subs': burn,
                 'sub_style': opts.sub_style if burn else None, 'captions': captions,
                 'target_mb': opts.target_mb or None,
+                'encoder': job.encoder if opts.format == 'mp4' else None,
             },
         }
         self.clips.add(tmp_out, name, meta, log_text=job.log)

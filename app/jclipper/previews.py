@@ -67,10 +67,9 @@ class PreviewManager:
         # keyframe, which would shift the preview against the real clip timeline.
         if not info.has_video:
             raise ff.FFmpegError('The source has no video stream.')
-        if self.nvenc:
-            yield 'gpu', base + ['-hwaccel', 'cuda'] + inp + ['-vf', scale, '-c:v', 'h264_nvenc', '-preset', 'p1',
-                                                                '-cq', '30'] + gop + color + aac + mp4
-        yield 'cpu', base + inp + ['-vf', scale, '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '30'] + gop + color + aac + mp4
+        for encoder in ff.video_encoders(self.nvenc):
+            yield encoder, (base + ff.decode_args(encoder) + inp + ['-vf', scale]
+                            + ff.h264_args(encoder, crf=30, preset='ultrafast') + gop + color + aac + mp4)
 
     def _render(self, source: str, key: str, start: float, duration: float) -> None:
         dest = self.path(key)

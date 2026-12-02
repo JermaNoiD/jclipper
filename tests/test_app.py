@@ -243,3 +243,25 @@ def test_preview_direct_for_mp4(client, svc):
     movie = by_title(svc, 'Direct Play')
     d = client.get(f'/api/media/{movie.id}/preview?start=1&end=2').get_json()
     assert d['status'] == 'ready' and d['url'].endswith('/stream') and d['offset'] == 0
+
+
+LINKS = ['https://github.com/JermaNoiD/jclipper', 'https://hub.docker.com/r/jermanoid/jclipper',
+         'https://buymeacoffee.com/jermanoid', 'https://ko-fi.com/jermanoid']
+
+
+def test_footer_has_copyright_version_and_links(client, svc):
+    from jclipper import __version__
+    for url in ['/', '/clips', '/media/doesnotexist']:  # including error pages
+        page = client.get(url).get_data(as_text=True)
+        footer = page.split('<footer', 1)[1].split('</footer>', 1)[0]
+        assert '&copy; 2026 JermaNoiD' in footer and f'v{__version__}' in footer, url
+        assert all(f'href="{link}" target="_blank" rel="noopener"' in footer for link in LINKS), url
+
+
+def test_share_layout_has_the_footer_without_a_version():
+    import os
+    from jclipper import __version__
+    path = os.path.join(os.path.dirname(__file__), '..', 'app', 'static', 'share', 'share.html')
+    footer = open(path).read().split('<footer', 1)[1].split('</footer>', 1)[0]
+    assert '&copy; 2026 JermaNoiD' in footer and __version__ not in footer
+    assert all(f'href="{link}"' in footer for link in LINKS)

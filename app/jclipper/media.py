@@ -16,6 +16,43 @@ AUDIO_FORMATS = ('mp3', 'wav')
 VIDEO_FORMATS = ('mp4', 'gif')
 FORMATS = ('mp4', 'gif', 'mp3', 'wav')
 PRESETS = ('ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow')
+# The same speed/quality choices for NVENC (p1 = fastest ... p7 = best).
+NVENC_PRESETS = {'ultrafast': 'p1', 'superfast': 'p2', 'veryfast': 'p3', 'faster': 'p4', 'fast': 'p4',
+                 'medium': 'p5', 'slow': 'p6', 'slower': 'p7', 'veryslow': 'p7'}
+
+
+# ----- H.264 encoders (shared by editor previews and clips) ---------------------------------
+# Both try the GPU (NVENC) first when there is one and fall back to the CPU (libx264) if it fails.
+# Filters always run on the CPU, so colour handling and burned-in text don't depend on the encoder.
+
+# NVENC's -cq needs a higher number than x264's CRF for the same picture quality: measured on a
+# 1080p SDR and a tone-mapped 4K HDR source (SSIM against a near-lossless encode), CRF 23 matched
+# CQ 26-28. With the offset, the editor's quality setting means the same thing on either encoder.
+NVENC_CQ_OFFSET = 4
+
+
+def video_encoders(nvenc: bool) -> list[str]:
+    """Encoders to try, in order."""
+    return ['gpu', 'cpu'] if nvenc else ['cpu']
+
+
+def decode_args(encoder: str) -> list[str]:
+    """Input options (before -i): CUDA decoding for GPU encodes."""
+    return ['-hwaccel', 'cuda'] if encoder == 'gpu' else []
+
+
+def h264_args(encoder: str, crf: int, preset: str, kbps: int = 0) -> list[str]:
+    """Codec, speed and rate control: constant quality (CRF scale), or an average bitrate (kbps)."""
+    if encoder == 'gpu':
+        args = ['-c:v', 'h264_nvenc', '-preset', NVENC_PRESETS.get(preset, 'p4'), '-profile:v', 'high', '-rc', 'vbr']
+        if kbps:
+            return args + ['-multipass', 'fullres', '-b:v', f'{kbps}k', '-maxrate', f'{int(kbps * 1.25)}k',
+                           '-bufsize', f'{kbps * 2}k']
+        return args + ['-cq', str(min(51, crf + NVENC_CQ_OFFSET)), '-b:v', '0']
+    args = ['-c:v', 'libx264', '-preset', preset]
+    if kbps:
+        return args + ['-b:v', f'{kbps}k', '-maxrate', f'{int(kbps * 1.25)}k', '-bufsize', f'{kbps * 2}k']
+    return args + ['-crf', str(crf)]
 MIME_TYPES = {
     'mp4': 'video/mp4',
     'gif': 'image/gif',
@@ -344,14 +381,18 @@ def _escape_filter_path(path: str) -> str:
 
 
 def build_clip_command(source: str, output: str, start: float, duration: float, info: MediaInfo,
-                       opts: ClipOptions, subtitle_file: str | None = None, gif_fps: int = 15) -> list[str]:
+                       opts: ClipOptions, subtitle_file: str | None = None, gif_fps: int = 15,
+                       encoder: str = 'cpu') -> list[str]:
+    """encoder: 'cpu' or 'gpu' (see video_encoders); only MP4 video uses it."""
     fmt = opts.format
+    if fmt != 'mp4' or not info.has_video:
+        encoder = 'cpu'
     # GIF: -t must limit the *input*. palettegen only emits its palette when its input ends, so with an
     # output -t nothing is ever written, the limit is never reached and ffmpeg reads (and buffers) the rest
     # of the movie.
     limit = ['-t', f'{duration:.3f}']
     cmd = ['ffmpeg', '-hide_banner', '-nostdin', '-y', '-err_detect', 'ignore_err',
-           '-probesize', '100M', '-analyzeduration', '100M', '-ss', f'{start:.3f}',
+           '-probesize', '100M', '-analyzeduration', '100M', *decode_args(encoder), '-ss', f'{start:.3f}',
            *(limit if fmt == 'gif' else []), '-i', source, *([] if fmt == 'gif' else limit),
            '-map_metadata', '-1', '-map_chapters', '-1', '-sn']
     audio_index = min(max(opts.audio_index, 0), max(len(info.audio) - 1, 0))
@@ -384,13 +425,9 @@ def build_clip_command(source: str, output: str, start: float, duration: float, 
         cmd += ['-an']
     else:
         cmd += ['-map', f'0:a:{audio_index}', '-c:a', 'aac', '-b:a', f'{opts.audio_kbps}k', '-ac', '2']
-    if opts.video_kbps:  # size target: constrained average bitrate instead of constant quality
-        k = opts.video_kbps
-        rate = ['-b:v', f'{k}k', '-maxrate', f'{int(k * 1.25)}k', '-bufsize', f'{k * 2}k']
-    else:
-        rate = ['-crf', str(opts.crf)]
-    cmd += ['-vf', ','.join(filters), '-c:v', 'libx264', *rate, '-preset', opts.preset, *BT709_TAGS,
-            '-movflags', '+faststart']
+    # Size target: constrained average bitrate instead of constant quality.
+    cmd += ['-vf', ','.join(filters), *h264_args(encoder, opts.crf, opts.preset, opts.video_kbps),
+            *BT709_TAGS, '-movflags', '+faststart']
     return cmd + [output]
 
 

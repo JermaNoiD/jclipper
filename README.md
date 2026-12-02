@@ -39,6 +39,8 @@ All configuration lives in `.env` (loaded via `env_file`). Key values:
 - `MAX_CONCURRENT_JOBS`, `MAX_CLIP_SECONDS`, `GIF_FPS`: encoding limits and GIF frame rate.
 - `FFMPEG_LOG_ENABLED`, `STARTUP_SCAN_LOG_ENABLED`: extra console logging.
 
+**NVIDIA GPU (optional).** With an NVIDIA GPU passed through to the container (the commented `deploy:` block in `docker-compose-sample.yml`, plus the NVIDIA Container Toolkit on the host), editor previews and MP4 clips are encoded with NVENC; the startup log shows `nvenc=True`. Filters (HDR tone mapping, burned-in text) still run on the CPU, so the result looks the same either way: a 1080p clip encodes about 3-4 times faster, while 4K HDR sources gain less because tone mapping dominates. The quality setting means the same on both encoders. If a GPU encode fails (for example, all of the card's encoder sessions are busy), that clip is redone on the CPU automatically. GIFs and audio are always CPU.
+
 ## Usage
 
 ### 1. Find a quote, or pick a movie or episode
@@ -126,6 +128,3 @@ Clip metadata, logs and thumbnails live in a hidden `.jclipper` folder inside `O
 - App code: `app/jclipper/` (Flask app factory, library scanner, quote-search index, FFmpeg jobs, previews, S3 shares and bucket inventory), templates in `app/templates/`, JS in `app/static/js/`.
 - CSS is Tailwind, built into `app/static/dist/` (along with self-hosted Font Awesome) during the Docker build. For local work: `npm install && npm run build` (or `npm run watch`).
 - Tests (need `ffmpeg` on PATH): `pip install -r requirements-dev.txt && pytest`.
-
-### Roadmap
-- Add GPU encoding support for final clip output (preview encoding is already GPU-accelerated)

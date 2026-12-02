@@ -166,3 +166,47 @@ def test_mp4_output_is_tagged_bt709_and_hdr_tonemapped():
     gif = ff.build_clip_command('/m.mkv', '/o.gif', 60, 5, info, ff.ClipOptions(format='gif', scale=0.25))
     graph = gif[gif.index('-vf') + 1]
     assert graph.index('tonemap=') < graph.index('palettegen')  # palette from the tone-mapped colours
+
+
+# ----- GPU (NVENC) encoding ----------------------------------------------------------------
+
+def test_gpu_mp4_uses_nvenc_with_the_same_filters():
+    info = ff.MediaInfo(duration=6000, width=3840, height=1600, fps=24, color_transfer='smpte2084',
+                        color_primaries='bt2020', color_space='bt2020nc', audio=[{'index': 1}])
+    opts = ff.ClipOptions(format='mp4', crf=23, preset='veryfast', scale=0.5)
+    cpu = ff.build_clip_command('/m.mkv', '/o.mp4', 60, 5, info, opts, subtitle_file='/s.ass')
+    gpu = ff.build_clip_command('/m.mkv', '/o.mp4', 60, 5, info, opts, subtitle_file='/s.ass', encoder='gpu')
+    assert cpu[cpu.index('-vf') + 1] == gpu[gpu.index('-vf') + 1]  # tone mapping + burn-in unchanged
+    assert gpu.index('-hwaccel') < gpu.index('-i') and gpu[gpu.index('-hwaccel') + 1] == 'cuda'
+    assert gpu[gpu.index('-c:v') + 1] == 'h264_nvenc' and gpu[gpu.index('-preset') + 1] == 'p3'
+    assert gpu[gpu.index('-cq') + 1] == '27' and '-crf' not in gpu and 'libx264' not in gpu
+    assert '-hwaccel' not in cpu and cpu[cpu.index('-c:v') + 1] == 'libx264'
+    # Size target: constrained bitrate on NVENC too.
+    sized = ff.build_clip_command('/m.mkv', '/o.mp4', 60, 5, info, ff.ClipOptions(format='mp4', video_kbps=1500), encoder='gpu')
+    assert sized[sized.index('-b:v') + 1] == '1500k' and '-cq' not in sized and sized[sized.index('-rc') + 1] == 'vbr'
+    # Editor previews build their GPU command from the same helpers.
+    assert ff.h264_args('gpu', 30, 'ultrafast')[:4] == ['-c:v', 'h264_nvenc', '-preset', 'p1']
+    assert ff.video_encoders(True) == ['gpu', 'cpu'] and ff.video_encoders(False) == ['cpu']
+    # GIF and audio formats never use the GPU.
+    for fmt in ('gif', 'mp3', 'wav'):
+        cmd = ff.build_clip_command('/m.mkv', f'/o.{fmt}', 60, 5, info, ff.ClipOptions(format=fmt), encoder='gpu')
+        assert '-hwaccel' not in cmd and 'h264_nvenc' not in cmd
+
+
+@needs_ffmpeg
+def test_failed_gpu_encode_falls_back_to_the_cpu(client, svc):
+    if ff.detect_nvenc():
+        pytest.skip('this machine really has NVENC')
+    a = movie(svc, 'Test Movie')
+    svc.jobs.nvenc = True  # pretend there's a GPU: NVENC/CUDA then fail here, like a busy or broken GPU would
+    try:
+        r = post(client, '/api/jobs', dict(media_id=a.id, start='1', end='2.5', format='mp4'))
+        job = wait_for(lambda: (lambda j: j if j['state'] in ('done', 'failed') else None)(
+            client.get(f"/api/jobs/{r.get_json()['id']}").get_json()))
+        assert job['state'] == 'done', job
+        assert job['encoder'] == 'cpu'
+        assert svc.clips.read_meta(job['clip'])['options']['encoder'] == 'cpu'
+        assert 'libx264' in svc.clips.read_log(job['clip'])
+        svc.clips.delete(job['clip'])
+    finally:
+        svc.jobs.nvenc = False

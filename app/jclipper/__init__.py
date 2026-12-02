@@ -23,7 +23,7 @@ from .bazarr import Bazarr
 from .search import SearchIndex
 from .sync import QuickSync
 
-__version__ = '2.7.3'
+__version__ = '2.8.0'
 
 log = logging.getLogger('jclipper')
 
@@ -107,7 +107,7 @@ def create_app(config: Config | None = None, scan: bool = True) -> Flask:
         config=config,
         library=library,
         clips=clips,
-        jobs=JobManager(config, clips),
+        jobs=JobManager(config, clips, nvenc),
         previews=PreviewManager(config, nvenc),
         s3=S3Uploader(config, clips),
         subtitles=subtitles,
