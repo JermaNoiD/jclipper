@@ -23,7 +23,7 @@ from .bazarr import Bazarr
 from .search import SearchIndex
 from .sync import QuickSync
 
-__version__ = '2.12.2'
+__version__ = '2.12.3'
 
 log = logging.getLogger('jclipper')
 

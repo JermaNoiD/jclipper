@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import secrets
 import threading
 
 from . import media as ff
@@ -19,6 +20,7 @@ class PreviewManager:
         os.makedirs(self.cache_dir, exist_ok=True)
         self._lock = threading.Lock()
         self._status: dict[str, dict] = {}  # key -> {'state', 'progress', 'encoder', 'error'}
+        self._render_ids: dict[str, str] = {}  # key -> id of the current render (see render_id)
         for f in os.listdir(self.cache_dir):
             if f.endswith('.tmp.mp4'):
                 try:
@@ -29,10 +31,21 @@ class PreviewManager:
     def path(self, key: str) -> str:
         return os.path.join(self.cache_dir, key + '.mp4')
 
-    @staticmethod
-    def key(source: str, start: float, duration: float) -> str:
+    def render_id(self, key: str) -> str:
+        """Identifies one render of a preview: new for every render and after a restart, the same otherwise
+        (the file's mtime can't be used: request() touches it to keep the cache's LRU order)."""
+        with self._lock:
+            if key not in self._render_ids:
+                self._render_ids[key] = secrets.token_hex(4)
+            return self._render_ids[key]
+
+    # Bump when preview rendering changes, so cached renders from older code aren't reused.
+    RENDER_VERSION = 2  # 2: stretched-pixel sources are squared
+
+    @classmethod
+    def key(cls, source: str, start: float, duration: float) -> str:
         st = os.stat(source)
-        raw = f'{source}|{st.st_size}|{int(st.st_mtime)}|{start:.3f}|{duration:.3f}'
+        raw = f'{source}|{st.st_size}|{int(st.st_mtime)}|{start:.3f}|{duration:.3f}|r{cls.RENDER_VERSION}'
         return hashlib.md5(raw.encode('utf-8', 'surrogateescape')).hexdigest()
 
     def request(self, source: str, start: float, duration: float, retry: bool = False) -> dict:
@@ -86,6 +99,7 @@ class PreviewManager:
                     os.replace(tmp, dest)
                     with self._lock:
                         self._status[key] = {'state': 'ready'}
+                        self._render_ids[key] = secrets.token_hex(4)
                     log.info('Preview ready (%s): %s', encoder, os.path.basename(source))
                     self._trim_cache()
                     return

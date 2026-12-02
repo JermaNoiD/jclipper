@@ -285,7 +285,10 @@ def media_preview(media_id):
     result = svc.previews.request(m.path, render_start, render_end - render_start,
                                   retry=request.args.get('retry') == '1')
     if result['status'] == 'ready':
-        return jsonify(status='ready', url=url_for('views.preview_file', key=result.pop('key')),
+        # ?v= names this render: a re-render of the same range (e.g. after an update or a cache cleanup) gets a
+        # new URL, so the browser can't mix byte ranges it cached from the old file with the new one.
+        key = result.pop('key')
+        return jsonify(status='ready', url=url_for('views.preview_file', key=key, v=svc.previews.render_id(key)),
                        offset=render_start, duration=info.duration)
     if result['status'] == 'error':
         return jsonify(status='error', message=result.get('message')), 500

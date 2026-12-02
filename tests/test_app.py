@@ -237,6 +237,13 @@ def test_preview_render_for_mkv(client, svc):
     assert data['status'] == 'ready', data
     assert data['offset'] == pytest.approx(0.0)
     assert client.get(data['url']).status_code == 200
+    # The URL names this render: stable while it's cached, new when the range is rendered again
+    # (so the browser can't mix cached byte ranges of the old file with the new one).
+    assert '?v=' in data['url'] and client.get(url).get_json()['url'] == data['url']
+    key = data['url'].split('/previews/')[1].split('.mp4')[0]
+    os.remove(svc.previews.path(key))
+    again = wait_for(lambda: (lambda d: d if d['status'] != 'generating' else None)(client.get(url).get_json()), timeout=60)
+    assert again['status'] == 'ready' and again['url'] != data['url'] and again['url'].startswith(data['url'].split('?')[0])
 
 
 def test_preview_direct_for_mp4(client, svc):
