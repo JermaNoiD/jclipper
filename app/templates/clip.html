@@ -42,7 +42,7 @@
             {% elif clip.is_gif %}
             <img src="{{ url_for('views.clip_file', name=clip.name) }}" alt="{{ clip.title }}" class="max-h-[70vh] max-w-full">
             {% else %}
-            <video src="{{ url_for('views.clip_file', name=clip.name) }}" controls playsinline preload="metadata" class="max-h-[70vh] w-full" {% if is_new %}autoplay{% endif %}></video>
+            <video id="clip-video" src="{{ url_for('views.clip_file', name=clip.name) }}" controls playsinline preload="metadata" class="max-h-[70vh] w-full" {% if is_new %}autoplay{% endif %}></video>
             {% endif %}
         </div>
         <div class="card-body flex flex-wrap items-center gap-2">
@@ -51,10 +51,33 @@
             {% if edit_url %}
             <a href="{{ edit_url }}" class="btn btn-secondary" title="Open this clip in the editor with the same range and settings. Saves as a new clip; this one stays."><i class="fas fa-pen"></i> Edit a copy</a>
             {% endif %}
+            {% if source and not clip.supercut %}<a href="{{ url_for('views.subtitles', media_id=source.id) }}" class="btn btn-secondary" title="Pick new lines from {{ source.title }}"><i class="fas fa-scissors"></i> New clip from this {{ 'episode' if source.kind == 'episode' else 'movie' }}</a>{% endif %}
             <button type="button" class="btn btn-ghost ml-auto text-red-600 dark:text-red-400" data-clip-action="delete" data-redirect="{{ url_for('views.clips') }}"><i class="fas fa-trash"></i> Delete</button>
         </div>
     </section>
 
+    {% if not clip.is_audio and clip.duration %}
+    {# Thumbnail frame: used on the Clips page, the Board and the share link's preview image. #}
+    <section class="card card-body mt-4 flex flex-col gap-4 sm:flex-row sm:items-center" id="thumb-panel" data-at="{{ clip.thumb_time }}" data-duration="{{ clip.duration }}">
+        <img id="thumb-img" src="{{ url_for('views.clip_thumb', name=clip.name, v=clip.thumb_version) }}" alt="Current thumbnail" class="aspect-video w-full shrink-0 rounded-lg bg-gray-200 object-cover sm:w-40 dark:bg-gray-900">
+        <div class="min-w-0 flex-1">
+            <p class="font-medium">Thumbnail</p>
+            <p class="hint"><span id="thumb-when"></span> Shown on the Clips page, the Board{% if s3_enabled %} and in share link previews{% endif %}.</p>
+            {% if clip.is_gif %}
+            <div class="mt-3 flex items-center gap-2">
+                <input type="range" id="thumb-range" min="0" max="{{ '%.2f' | format(clip.duration) }}" step="0.1" value="{{ '%.2f' | format(clip.thumb_time) }}" class="min-w-0 flex-1 accent-blue-600" aria-label="Thumbnail time">
+                <span id="thumb-range-val" class="w-14 text-right font-mono text-xs tabular-nums"></span>
+                <button type="button" id="thumb-set" class="btn btn-secondary btn-sm"><i class="fas fa-image"></i> Use this time</button>
+            </div>
+            {% else %}
+            <div class="mt-3 flex flex-wrap items-center gap-2">
+                <button type="button" id="thumb-set" class="btn btn-secondary btn-sm"><i class="fas fa-image"></i> Use the current frame</button>
+                <span class="hint">Pause the video on the frame you want, then tap this.</span>
+            </div>
+            {% endif %}
+        </div>
+    </section>
+    {% endif %}
 
     {% if s3_enabled %}
     <section class="card mt-4" id="share-panel">
@@ -116,7 +139,6 @@
     <div class="mt-4 flex flex-wrap gap-2">
         <a href="{{ url_for('views.clips') }}" class="btn btn-secondary"><i class="fas fa-arrow-left"></i> All clips</a>
         {% if not clip.supercut %}<a href="{{ url_for('views.clips', title=clip.title) }}" class="btn btn-secondary" title="Clips you've made from {{ clip.title }}"><i class="fas fa-film"></i> More clips from this {{ 'episode' if source and source.kind == 'episode' else 'movie' }}</a>{% endif %}
-        {% if source and not clip.supercut %}<a href="{{ url_for('views.subtitles', media_id=source.id) }}" class="btn btn-secondary" title="Pick new lines from {{ source.title }}"><i class="fas fa-scissors"></i> New clip from this {{ 'episode' if source.kind == 'episode' else 'movie' }}</a>{% endif %}
     </div>
 </main>
 {% endblock %}
@@ -125,6 +147,40 @@
 (function () {
     const holder = document.querySelector('main[data-clip]');
     const clip = JSON.parse(holder.dataset.clip);
+
+    // ----- thumbnail frame -----
+    const thumbPanel = document.getElementById('thumb-panel');
+    if (thumbPanel) {
+        const fmt = (t) => (Math.round(t * 10) / 10).toFixed(1) + 's';
+        const when = document.getElementById('thumb-when');
+        const range = document.getElementById('thumb-range');
+        const video = document.getElementById('clip-video');
+        const setBtn = document.getElementById('thumb-set');
+        const showWhen = (at) => { when.textContent = 'From ' + fmt(at) + ' into the clip.'; };
+        showWhen(Number(thumbPanel.dataset.at));
+        if (range) {
+            const val = document.getElementById('thumb-range-val');
+            const upd = () => { val.textContent = fmt(Number(range.value)); };
+            range.addEventListener('input', upd);
+            upd();
+        }
+        setBtn.addEventListener('click', async () => {
+            const at = range ? Number(range.value) : video.currentTime;
+            if (video) video.pause();
+            setBtn.disabled = true;
+            try {
+                const r = await JC.api('/api/clips/' + encodeURIComponent(clip.name) + '/thumbnail', { method: 'POST', json: { at } });
+                document.getElementById('thumb-img').src = r.thumb_url;
+                thumbPanel.dataset.at = r.at;
+                showWhen(r.at);
+                if (r.warning) JC.toast(r.warning, 'error'); else JC.toast('Thumbnail updated', 'success');
+            } catch (e) {
+                JC.toast(e.message, 'error');
+            } finally {
+                setBtn.disabled = false;
+            }
+        });
+    }
     const list = document.getElementById('tag-list');
     const input = document.getElementById('tag-input');
     let tags = {{ clip.tags | list | tojson }};

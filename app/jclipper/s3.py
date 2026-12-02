@@ -155,7 +155,7 @@ class S3Uploader:
             return self.share(clip, expires)['url']
         return self.share(clip, self.expiry_from_days(expires_days))['url']
 
-    def share(self, clip, expires: float | None, render_page=None) -> dict:
+    def share(self, clip, expires: float | None, render_page=None, new_poster: bool = False) -> dict:
         """Upload (or refresh) a clip's share folder. Returns the share info."""
         if not self.enabled:
             raise S3Error('S3 is not configured.')
@@ -179,7 +179,7 @@ class S3Uploader:
                 if upload_media:
                     s3.upload_file(clip.path, bucket, media_key, ExtraArgs={
                         'ContentType': clip.mime, 'ContentDisposition': 'inline', 'CacheControl': 'public, max-age=86400'})
-                if upload_media or not poster_w or not self._exists(poster_key):
+                if upload_media or new_poster or not poster_w or not self._exists(poster_key):
                     poster_w, poster_h = self._upload_poster(clip, poster_key)
                 info = {
                     'prefix': prefix, 'media_key': media_key, 'poster_key': poster_key, 'page_key': page_key,
@@ -217,7 +217,7 @@ class S3Uploader:
         with tempfile.TemporaryDirectory(dir=self.config.temp_dir) as tmp:
             dest = os.path.join(tmp, 'poster.jpg')
             try:
-                ff.make_poster(clip.path, dest, audio=clip.is_audio, at=(clip.duration or 0) / 2)
+                ff.make_poster(clip.path, dest, audio=clip.is_audio, at=clip.thumb_time)
                 info = ff.probe(dest)
                 size = (info.width, info.height)
             except Exception as e:
@@ -239,7 +239,9 @@ class S3Uploader:
             'page_url': self.public_url(info['page_key']),
             'media_url': self.public_url(info['media_key']),
             'media_file': f'clip.{clip.format}',
-            'poster_url': self.public_url(info['poster_key']) if info.get('poster_size', [0])[0] else '',
+            # ?v= once a frame was chosen: apps cache link-preview images by URL.
+            'poster_url': (self.public_url(info['poster_key']) + (f'?v={clip.thumb_version}' if clip.thumb_version else ''))
+                          if info.get('poster_size', [0])[0] else '',
             'poster_size': info.get('poster_size') or [0, 0],
             'width': width, 'height': height,
             'expires': info.get('expires'),

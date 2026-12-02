@@ -443,3 +443,18 @@ def test_shares_page_hidden_without_s3(app):
     assert client.get('/shares').status_code == 404
     assert client.get('/api/shares').status_code == 404
     assert 'href="/shares"' not in client.get('/clips').get_data(as_text=True)
+
+
+def test_new_thumbnail_frame_updates_the_share_poster(s3app):
+    app, fake = s3app
+    client, svc = app.test_client(), app.extensions['jclipper']
+    name = make_clip(client, svc)
+    url = post(client, f'/api/clips/{name}/share', {'expires_days': 7}).get_json()['url']
+    folder = url.split('/clips/', 1)[1].rsplit('/', 1)[0]
+    poster_before = fake.objects[f'{folder}/clip.jpg']['body']
+    r = post(client, f'/api/clips/{name}/thumbnail', {'at': 0.1})
+    assert r.status_code == 200 and r.get_json()['warning'] is None
+    assert fake.objects[f'{folder}/clip.jpg']['body'] != poster_before
+    page = fake.objects[f'{folder}/clip.html']['body'].decode()
+    assert f'content="{url.replace("clip.html", "clip.jpg")}?v=100"' in page  # link apps re-fetch the image
+    svc.clips.delete(name)

@@ -128,3 +128,36 @@ def test_board_includes_audio_clips(client, svc):
         assert f'{a}' in board and 'data-format="mp3" data-sound="1"' in board and 'fa-music' in board
     finally:
         svc.clips.delete(a)
+
+
+@needs_ffmpeg
+def test_choose_the_thumbnail_frame(client, svc):
+    import hashlib
+    a = _make_clip(client, svc, '0.5', '3.5')
+    g = _make_clip(client, svc, '0.5', '2.5', 'gif')
+    s = _make_clip(client, svc, '0.5', '1.5', 'mp3')
+    try:
+        thumb = lambda n: hashlib.md5(client.get(f'/thumbs/{n}.jpg').get_data()).hexdigest()
+        before = thumb(a)
+        assert svc.clips.get(a).thumb_time == 1.5  # default: the middle
+        page = client.get(f'/clips/{a}').get_data(as_text=True)
+        assert 'id="thumb-panel"' in page and 'Use the current frame' in page
+        r = post(client, f'/api/clips/{a}/thumbnail', {'at': 0.2})
+        assert r.status_code == 200, r.get_json()
+        d = r.get_json()
+        assert d['at'] == 0.2 and d['thumb_url'] == f'/thumbs/{a}.jpg?v=200' and d['warning'] is None
+        assert thumb(a) != before  # a different frame
+        assert svc.clips.read_meta(a)['thumb_at'] == 0.2
+        assert f'/thumbs/{a}.jpg?v=200' in client.get('/clips').get_data(as_text=True)  # cache-busted everywhere
+        # GIFs pick a time with a slider.
+        assert 'id="thumb-range"' in client.get(f'/clips/{g}').get_data(as_text=True)
+        assert post(client, f'/api/clips/{g}/thumbnail', {'at': 1.0}).get_json()['at'] == 1.0
+        # Bad input.
+        assert post(client, f'/api/clips/{a}/thumbnail', {'at': 9}).status_code == 400
+        assert post(client, f'/api/clips/{a}/thumbnail', {'at': 'x'}).status_code == 400
+        assert post(client, f'/api/clips/{s}/thumbnail', {'at': 0.1}).status_code == 400  # audio
+        assert client.post(f'/api/clips/{a}/thumbnail', data='at=1').status_code == 415
+        assert 'id="thumb-panel"' not in client.get(f'/clips/{s}').get_data(as_text=True)
+    finally:
+        for n in (a, g, s):
+            svc.clips.delete(n)

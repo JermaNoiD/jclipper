@@ -6,7 +6,7 @@
         {% if clip.is_audio %}
         <div class="flex h-full items-center justify-center text-gray-400"><i class="fas fa-music text-3xl"></i></div>
         {% else %}
-        <img src="{{ url_for('views.clip_thumb', name=clip.name) }}" alt="" loading="lazy" class="h-full w-full object-cover" onerror="this.remove()">
+        <img src="{{ url_for('views.clip_thumb', name=clip.name, v=clip.thumb_version) }}" alt="" loading="lazy" class="h-full w-full object-cover" onerror="this.remove()">
         <div class="absolute inset-0 flex items-center justify-center opacity-0 transition group-hover:opacity-100"><i class="fas fa-circle-play text-4xl text-white drop-shadow-lg"></i></div>
         {% endif %}
         <span class="absolute left-2 top-2">{{ format_badge(clip.format) }}</span>

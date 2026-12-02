@@ -544,6 +544,31 @@ def clip_update(name):
     return jsonify(name=c.name, favorite=c.favorite, tags=list(c.tags))
 
 
+@bp.post('/clips/<name>/thumbnail')
+def clip_thumbnail(name):
+    """Pick the thumbnail frame: {"at": seconds into the clip}. A shared clip's link preview image follows."""
+    svc = services()
+    c = _clip(name)
+    if c.is_audio:
+        raise ApiError('Audio clips have no thumbnail.')
+    try:
+        at = float(_body().get('at'))
+    except (TypeError, ValueError):
+        raise ApiError('at must be a number of seconds.')
+    if not 0 <= at <= (c.duration or 0) + 0.05:
+        raise ApiError(f'at must be between 0 and {c.duration or 0:.2f} seconds.')
+    c = svc.clips.set_thumbnail(c.name, min(at, max(0.0, (c.duration or 0) - 0.05)))
+    warning = None
+    share = svc.s3.share_info(c) if svc.config.s3_enabled else None
+    if share:
+        try:
+            svc.s3.share(c, share.get('expires'), new_poster=True)
+        except S3Error as e:
+            warning = f'Thumbnail saved, but the share link\'s preview image could not be updated: {e}'
+    return jsonify(name=c.name, at=c.thumb_at, thumb_url=url_for('views.clip_thumb', name=c.name, v=c.thumb_version),
+                   warning=warning)
+
+
 @bp.get('/clips/tags')
 def clip_tags():
     return jsonify(tags=[{'tag': t, 'count': n} for t, n in services().clips.all_tags()])

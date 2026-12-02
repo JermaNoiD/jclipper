@@ -33,6 +33,7 @@ class Clip:
     favorite: bool = False
     tags: tuple = ()
     supercut: dict = field(default_factory=dict)  # {'lines': [{media_id, title, start, end}], 'skipped': [...]}
+    thumb_at: float | None = None  # chosen thumbnail time (seconds into the clip); None = the default
 
     @property
     def duration(self) -> float | None:
@@ -51,6 +52,19 @@ class Clip:
     @property
     def is_gif(self) -> bool:
         return self.format == 'gif'
+
+    @property
+    def thumb_time(self) -> float:
+        """Where the thumbnail and the share poster are taken from: the chosen frame, else the middle
+        (GIFs: the first frame)."""
+        if self.thumb_at is not None:
+            return self.thumb_at
+        return 0.0 if self.is_gif else (self.duration or 0) / 2
+
+    @property
+    def thumb_version(self) -> int | None:
+        """Cache-buster for thumbnail URLs once a frame was chosen (thumbnails are cached for a day)."""
+        return None if self.thumb_at is None else int(self.thumb_at * 1000)
 
     @property
     def year(self) -> int | None:
@@ -171,6 +185,7 @@ class ClipStore:
             favorite=bool(meta.get('favorite')),
             tags=tuple(meta.get('tags') or ()),
             supercut=meta.get('supercut') or {},
+            thumb_at=meta.get('thumb_at'),
         )
 
     def list(self) -> list[Clip]:
@@ -254,12 +269,25 @@ class ClipStore:
             if os.path.exists(thumb):
                 return thumb
             try:
-                at = (clip.duration or 0) / 2 if not clip.is_gif else 0
-                ff.make_thumbnail(clip.path, thumb, at=at)
+                ff.make_thumbnail(clip.path, thumb, at=clip.thumb_time)
             except Exception as e:
                 log.warning('Thumbnail failed for %s: %s', name, e)
                 return None
         return thumb
+
+    def set_thumbnail(self, name: str, at: float) -> Clip:
+        """Use the frame at `at` seconds (into the clip) as its thumbnail."""
+        clip = self.get(name)
+        if not clip:
+            raise KeyError(name)
+        self.update_meta(name, thumb_at=round(float(at), 3))
+        with self._thumb_lock:
+            try:
+                os.remove(self.thumb_path(name))
+            except FileNotFoundError:
+                pass
+        self.thumbnail(name)
+        return self.get(name)
 
 
 MAX_TAGS = 12
