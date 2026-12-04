@@ -272,3 +272,122 @@ def test_share_layout_has_the_footer_without_a_version():
     footer = open(path).read().split('<footer', 1)[1].split('</footer>', 1)[0]
     assert '&copy; 2026 <a href="https://jermanoid.com"' in footer and '>JermaNoiD</a>' in footer and __version__ not in footer
     assert all(f'href="{link}"' in footer for link in LINKS)
+
+
+def test_preview_plays_the_chosen_audio_track(client, svc):
+    """The editor's Audio track choice is heard in the preview (tracks can be mislabelled)."""
+    import subprocess
+    import numpy as np
+    movie = by_title(svc, 'Test Movie')  # track 0: English 440 Hz, track 1: French 660 Hz
+
+    def pitch(audio):
+        url = f'/api/media/{movie.id}/preview?start=00:00:01,000&end=00:00:02,000&pad=1&audio={audio}'
+        d = wait_for(lambda: (lambda d: d if d['status'] != 'generating' else None)(client.get(url).get_json()), timeout=60)
+        assert d['status'] == 'ready', d
+        path = svc.previews.path(d['url'].split('/previews/')[1].split('.mp4')[0])
+        raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-map', '0:a:0', '-ac', '1', '-ar', '8000', '-f', 's16le', '-'],
+                             capture_output=True, check=True).stdout
+        x = np.frombuffer(raw, dtype=np.int16).astype(float)
+        return d['url'], float(np.argmax(np.abs(np.fft.rfft(x))) * 8000 / len(x))
+
+    url0, f0 = pitch(0)
+    url1, f1 = pitch(1)
+    assert abs(f0 - 440) < 15 and abs(f1 - 660) < 15, (f0, f1)
+    assert url0 != url1
+    assert client.get(f'/api/media/{movie.id}/preview?start=1&end=2&audio=7').status_code == 400
+
+
+# ----- settings page / settings.json ---------------------------------------------------------------------
+
+def test_settings_file_is_seeded_from_the_environment_then_wins(tmp_path, monkeypatch):
+    import json
+    from jclipper.config import Config
+    from jclipper import settings
+    monkeypatch.setenv('DATA_DIR', str(tmp_path))
+    monkeypatch.delenv('SETTINGS_FILE', raising=False)
+    monkeypatch.setenv('DEFAULT_LANGUAGE', 'FR')
+    monkeypatch.setenv('S3_KEY', 'abc')
+    monkeypatch.setenv('GIF_FPS', '12')
+    c = Config.from_env()
+    path = tmp_path / 'settings.json'
+    stored = json.loads(path.read_text())
+    assert stored['DEFAULT_LANGUAGE'] == 'FR' and stored['S3_KEY'] == 'abc' and stored['GIF_FPS'] == '12'
+    assert stored['PREVIEW_HEIGHT'] == '360' and list(stored) == [s.env for s in settings.SETTINGS]  # complete
+    assert (path.stat().st_mode & 0o777) == 0o600  # holds keys
+    assert (c.default_language, c.s3_key, c.gif_fps) == ('fr', 'abc', 12)
+    # After that the file wins over the environment...
+    monkeypatch.setenv('GIF_FPS', '30')
+    monkeypatch.delenv('S3_KEY')
+    c = Config.from_env()
+    assert (c.gif_fps, c.s3_key) == (12, 'abc')
+    # ...and a setting missing from the file (added by a newer version) is filled in from the environment.
+    del stored['MAX_CLIP_SECONDS']
+    path.write_text(json.dumps(stored))
+    monkeypatch.setenv('MAX_CLIP_SECONDS', '99')
+    assert Config.from_env().max_clip_seconds == 99 and json.loads(path.read_text())['MAX_CLIP_SECONDS'] == '99'
+    # SETTINGS_FILE points elsewhere (e.g. a throwaway file for a test instance).
+    monkeypatch.setenv('SETTINGS_FILE', str(tmp_path / 'other.json'))
+    assert Config.from_env().gif_fps == 30 and (tmp_path / 'other.json').exists()
+
+
+def test_settings_page_saves_and_applies(client, svc, tmp_path, monkeypatch):
+    import json
+    monkeypatch.setenv('SETTINGS_FILE', str(tmp_path / 'settings.json'))
+    page = client.get('/settings').get_data(as_text=True)
+    assert 'data-setting="DEFAULT_LANGUAGE"' in page and 'data-setting="S3_KEY"' not in page  # secrets aren't editable
+    assert 'Change it in the settings file' in page and 'href="/settings"' in client.get('/').get_data(as_text=True)
+    old_fps, old_jobs = svc.config.gif_fps, svc.config.max_concurrent_jobs
+    try:
+        r = client.post('/api/settings', json={'values': {'GIF_FPS': '10', 'EXCLUDED_FOLDERS': ' @eaDir, Extras ',
+                                                          'MAX_CONCURRENT_JOBS': '3'}}).get_json()
+        assert r['changed'] and r['rescan'] is True and r['restart'] == ['Clips made at once']
+        assert svc.config.gif_fps == 10 and svc.config.excluded_folders == frozenset({'@eadir', 'extras'})  # live
+        assert svc.config.max_concurrent_jobs == old_jobs  # only after a restart
+        stored = json.loads((tmp_path / 'settings.json').read_text())
+        assert stored['GIF_FPS'] == '10' and stored['EXCLUDED_FOLDERS'] == '@eaDir,Extras' and stored['MAX_CONCURRENT_JOBS'] == '3'
+        assert 'Restart JClipper to apply' in client.get('/settings').get_data(as_text=True)
+        assert client.get('/api/settings/status').get_json()['pending'] == ['Clips made at once']
+        # Validation, and secrets can't be set from the page.
+        for bad in ({'GIF_FPS': '0'}, {'DEFAULT_LANGUAGE': 'english'}, {'S3_LINK_FORMAT': 'zip'},
+                    {'BAZARR_PATH_MAP': '/a'}, {'S3_KEY': 'x'}, {'NOPE': '1'}, {'S3_ENDPOINT': 'ftp://x'}):
+            assert client.post('/api/settings', json={'values': bad}).status_code == 400, bad
+        # Not under gunicorn (the test client): restart is refused with a message.
+        r = client.post('/api/settings/restart', json={})
+        assert r.status_code == 409 and 'gunicorn' in r.get_json()['error']
+    finally:
+        svc.config.gif_fps = old_fps
+        svc.config.excluded_folders = frozenset()
+
+
+def test_service_switches(tmp_path, monkeypatch, client, svc):
+    import json
+    from jclipper.config import Config
+    # Seeding: a fully configured service starts switched on, a partly configured one off.
+    monkeypatch.setenv('DATA_DIR', str(tmp_path))
+    monkeypatch.delenv('SETTINGS_FILE', raising=False)
+    for k, v in {'S3_ENDPOINT': 'https://s3.example.com', 'S3_REGION': 'r', 'S3_BUCKET': 'b', 'S3_KEY': 'k',
+                 'S3_SECRET': 's', 'BAZARR_URL': 'http://bazarr:6767'}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv('BAZARR_API_KEY', raising=False)
+    c = Config.from_env()
+    stored = json.loads((tmp_path / 'settings.json').read_text())
+    assert (stored['S3_ENABLED'], stored['BAZARR_ENABLED']) == ('true', 'false')
+    assert c.s3_enabled and not c.bazarr_enabled
+    # The switch decides: off = disabled even with everything filled in.
+    stored['S3_ENABLED'] = 'false'
+    (tmp_path / 'settings.json').write_text(json.dumps(stored))
+    c = Config.from_env()
+    assert not c.s3_enabled and c.s3_bucket == 'b'
+    # The page: switches in the section heads, the fields folded while off, a Test button per section.
+    monkeypatch.setenv('SETTINGS_FILE', str(tmp_path / 'page.json'))
+    page = client.get('/settings').get_data(as_text=True)
+    assert 'data-setting="S3_ENABLED" data-toggle' in page and 'data-setting="BAZARR_ENABLED" data-toggle' in page
+    assert 'data-fold="BAZARR_ENABLED" hidden' in page  # the test app has no Bazarr
+    assert 'data-test="s3"' in page and 'data-test="bazarr"' in page
+    # Test buttons report what's missing without contacting anything.
+    r = client.post('/api/settings/test/s3', json={'values': {'S3_ENDPOINT': ''}}).get_json()
+    assert r['ok'] is False and r['message'].startswith('Missing:')
+    r = client.post('/api/settings/test/bazarr', json={'values': {'BAZARR_URL': ''}}).get_json()
+    assert r['ok'] is False and 'URL' in r['message']
+    assert client.post('/api/settings/test/nope', json={}).status_code == 404
+    assert client.post('/api/settings/test/s3', json={'values': {'S3_LINK_FORMAT': 'zip'}}).status_code == 400

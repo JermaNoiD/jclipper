@@ -5,7 +5,7 @@ from flask import Blueprint, abort, jsonify, request, url_for
 
 from . import captions
 from . import media as ff
-from . import services, shares
+from . import services, settings, shares
 from .names import parse_timestamp
 from .s3 import S3Error
 from .bazarr import BazarrError
@@ -272,7 +272,16 @@ def media_preview(media_id):
         info = ff.probe(m.path)
     except ff.FFmpegError as e:
         raise ApiError(str(e), 500) from e
-    if m.path.lower().endswith('.mp4') and info.browser_playable:
+    # The preview plays the chosen audio track (files can have several languages, sometimes mislabelled).
+    try:
+        audio = int(request.args.get('audio', ff.default_audio_index(info, svc.config.default_language)))
+    except ValueError:
+        raise ApiError('audio must be a track number.')
+    if info.audio and not 0 <= audio < len(info.audio):
+        raise ApiError(f'There is no audio track {audio}.')
+    # A browser plays an MP4 directly, but always with its default audio track: only stream files that have
+    # just one track; others get a rendered preview with the chosen one.
+    if m.path.lower().endswith('.mp4') and info.browser_playable and len(info.audio) <= 1:
         return jsonify(status='ready', url=url_for('views.stream', media_id=m.id), offset=0, duration=info.duration)
     try:
         pad = max(0, min(int(request.args.get('pad', svc.config.preview_pad_seconds)), 1800))
@@ -283,7 +292,7 @@ def media_preview(media_id):
     if info.duration:
         render_end = min(render_end, info.duration)
     result = svc.previews.request(m.path, render_start, render_end - render_start,
-                                  retry=request.args.get('retry') == '1')
+                                  retry=request.args.get('retry') == '1', audio_index=audio)
     if result['status'] == 'ready':
         # ?v= names this render: a re-render of the same range (e.g. after an update or a cache cleanup) gets a
         # new URL, so the browser can't mix byte ranges it cached from the old file with the new one.
@@ -602,6 +611,56 @@ def clips_clear():
         raise ApiError(f'Deleted {deleted} clips, {failed} could not be deleted.', 500)
     return jsonify(deleted=deleted,
                    warning=f'{s3_failed} shared links will be removed from S3 on the next retry.' if s3_failed else None)
+
+
+# ----- settings ---------------------------------------------------------------------
+
+@bp.post('/settings')
+def settings_save():
+    """Save settings from the Settings page (all but keys/secrets). Most apply at once; the reply lists the ones
+    that need a restart, and whether a library rescan is due (file types / skipped folders changed)."""
+    svc = services()
+    try:
+        result = settings.save(svc.config, _body().get('values'))
+    except ValueError as e:
+        raise ApiError(str(e)) from e
+    except OSError as e:
+        raise ApiError(f'Could not save the settings file: {e.strerror or e}', 500) from e
+    return jsonify(result)
+
+
+@bp.post('/settings/test/<service>')
+def settings_test(service):
+    """The Settings page's Test buttons: try S3 / Bazarr with the values in the form (not yet saved)."""
+    tests = {'s3': settings.test_s3, 'bazarr': settings.test_bazarr}
+    if service not in tests:
+        abort(404)
+    try:
+        return jsonify(tests[service](services().config, _body().get('values') or {}))
+    except ValueError as e:
+        raise ApiError(str(e)) from e
+
+
+@bp.get('/settings/status')
+def settings_status():
+    svc = services()
+    return jsonify(boot=svc.boot_id, active_jobs=len(svc.jobs.active()), pending=settings.page_state(svc.config)['pending'])
+
+
+@bp.post('/settings/restart')
+def settings_restart():
+    """Restart JClipper to apply settings that are read at startup. Under gunicorn (the Docker image) a SIGHUP to
+    the master starts a fresh worker, which reads settings.json again; the container keeps running."""
+    import os
+    import signal
+    import threading
+    svc = services()
+    if svc.jobs.active():
+        raise ApiError('Clips are being made. Restart once they have finished.', 409)
+    if not request.environ.get('SERVER_SOFTWARE', '').startswith('gunicorn'):
+        raise ApiError('Restart JClipper yourself to apply these settings (it is not running under gunicorn).', 409)
+    threading.Timer(0.5, os.kill, args=(os.getppid(), signal.SIGHUP)).start()
+    return jsonify(restarting=True, boot=svc.boot_id)
 
 
 # ----- shares (bucket management) ----------------------------------------------

@@ -43,14 +43,16 @@ class PreviewManager:
     RENDER_VERSION = 2  # 2: stretched-pixel sources are squared
 
     @classmethod
-    def key(cls, source: str, start: float, duration: float) -> str:
+    def key(cls, source: str, start: float, duration: float, audio_index: int = 0) -> str:
         st = os.stat(source)
         raw = f'{source}|{st.st_size}|{int(st.st_mtime)}|{start:.3f}|{duration:.3f}|r{cls.RENDER_VERSION}'
+        if audio_index:  # track 0 keeps its old key (and cached renders)
+            raw += f'|a{audio_index}'
         return hashlib.md5(raw.encode('utf-8', 'surrogateescape')).hexdigest()
 
-    def request(self, source: str, start: float, duration: float, retry: bool = False) -> dict:
-        """Return the render status for a range, starting a render if needed."""
-        key = self.key(source, start, duration)
+    def request(self, source: str, start: float, duration: float, retry: bool = False, audio_index: int = 0) -> dict:
+        """Return the render status for a range (with the given audio track), starting a render if needed."""
+        key = self.key(source, start, duration, audio_index)
         with self._lock:
             if os.path.exists(self.path(key)):
                 os.utime(self.path(key))
@@ -61,13 +63,13 @@ class PreviewManager:
             if st and st['state'] == 'error' and not retry:
                 return {'status': 'error', 'message': st.get('error', 'Preview failed')}
             self._status[key] = {'state': 'generating', 'progress': 0, 'encoder': None}
-        threading.Thread(target=self._render, args=(source, key, start, duration), daemon=True).start()
+        threading.Thread(target=self._render, args=(source, key, start, duration, audio_index), daemon=True).start()
         return {'status': 'generating', 'progress': 0, 'encoder': None}
 
-    def _candidates(self, source: str, start: float, duration: float):
+    def _candidates(self, source: str, start: float, duration: float, audio_index: int = 0):
         info = ff.probe(source)
         base = ['ffmpeg', '-hide_banner', '-nostdin', '-y']
-        inp = ['-ss', f'{start:.3f}', '-i', source, '-t', f'{duration:.3f}', '-map', '0:v:0', '-map', '0:a:0?', '-sn']
+        inp = ['-ss', f'{start:.3f}', '-i', source, '-t', f'{duration:.3f}', '-map', '0:v:0', '-map', f'0:a:{audio_index}?', '-sn']
         mp4 = ['-f', 'mp4', '-movflags', '+faststart']
         # A keyframe every ~0.5s: the editor seeks constantly (selection loop, handles, nudges), and
         # iOS Safari stalls on seeks that have to decode seconds of video from a distant keyframe.
@@ -84,12 +86,12 @@ class PreviewManager:
             yield encoder, (base + ff.decode_args(encoder) + inp + ['-vf', scale]
                             + ff.h264_args(encoder, crf=30, preset='ultrafast') + gop + color + aac + mp4)
 
-    def _render(self, source: str, key: str, start: float, duration: float) -> None:
+    def _render(self, source: str, key: str, start: float, duration: float, audio_index: int = 0) -> None:
         dest = self.path(key)
         tmp = os.path.join(self.cache_dir, key + '.tmp.mp4')
         last_err = None
         try:
-            for encoder, cmd in self._candidates(source, start, duration):
+            for encoder, cmd in self._candidates(source, start, duration, audio_index):
                 def on_progress(p, enc=encoder):
                     with self._lock:
                         self._status[key] = {'state': 'generating', 'progress': int(p * 100), 'encoder': enc}

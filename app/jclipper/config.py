@@ -1,4 +1,5 @@
-"""Application configuration, read once from environment variables."""
+"""Application configuration: paths from environment variables, everything else from settings.json
+(created from the environment on first start; see settings.py)."""
 from __future__ import annotations
 
 import os
@@ -6,16 +7,15 @@ import secrets
 from dataclasses import dataclass, field
 
 
-def _bool(name: str, default: bool) -> bool:
-    val = os.getenv(name)
+def _bool(val: str | None, default: bool) -> bool:
     if val is None or val.strip() == '':
         return default
     return val.strip().lower() in ('1', 'true', 'yes', 'on')
 
 
-def _int(name: str, default: int) -> int:
+def _int(val: str | None, default: int) -> int:
     try:
-        return int(os.getenv(name, '').strip() or default)
+        return int((val or '').strip() or default)
     except ValueError:
         return default
 
@@ -55,6 +55,7 @@ class Config:
     max_concurrent_jobs: int = 1
     max_clip_seconds: int = 600
 
+    s3_on: bool = True  # the S3 switch on the Settings page (sharing also needs the fields below)
     s3_endpoint: str = ''
     s3_region: str = ''
     s3_bucket: str = ''
@@ -64,6 +65,7 @@ class Config:
     s3_public_url: str = ''
     share_expiry_days: float = 7
 
+    bazarr_on: bool = True  # the Bazarr switch on the Settings page
     bazarr_url: str = ''
     bazarr_api_key: str = ''
     bazarr_provider: str = ''  # provider to download from (e.g. 'whisperai'); '' = best-scoring candidate
@@ -74,11 +76,11 @@ class Config:
 
     @property
     def s3_enabled(self) -> bool:
-        return all([self.s3_endpoint, self.s3_region, self.s3_bucket, self.s3_key, self.s3_secret])
+        return self.s3_on and all([self.s3_endpoint, self.s3_region, self.s3_bucket, self.s3_key, self.s3_secret])
 
     @property
     def bazarr_enabled(self) -> bool:
-        return bool(self.bazarr_url and self.bazarr_api_key)
+        return self.bazarr_on and bool(self.bazarr_url and self.bazarr_api_key)
 
     @property
     def meta_dir(self) -> str:
@@ -86,38 +88,48 @@ class Config:
         return os.path.join(self.output_dir, '.jclipper')
 
     @classmethod
-    def from_env(cls) -> 'Config':
+    def from_env(cls, use_settings_file: bool = True) -> 'Config':
+        """Paths from the environment; the rest from settings.json (which wins), else the environment."""
+        from .settings import load_or_seed, settings_path
         tv_raw = os.getenv('TV_SHOWS_DIRS') or os.getenv('TV_SHOWS_DIR') or '/tv'
         temp_dir = os.getenv('TEMP_DIR', '/tmp/jclipper')
+        data_dir = os.path.abspath(os.getenv('DATA_DIR', '/data'))
+        stored = load_or_seed(settings_path(data_dir)) if use_settings_file else {}
+
+        def get(name: str, default: str = '') -> str:
+            return stored[name] if name in stored else os.getenv(name, default)
+
         return cls(
             movies_dir=os.path.abspath(os.getenv('MOVIES_DIR', '/movies')),
             tv_dirs=[os.path.abspath(p) for p in _list(tv_raw)],
             output_dir=os.path.abspath(os.getenv('OUTPUT_DIR', '/output')),
-            data_dir=os.path.abspath(os.getenv('DATA_DIR', '/data')),
+            data_dir=data_dir,
             temp_dir=os.path.abspath(temp_dir),
             preview_cache_dir=os.path.abspath(os.getenv('PREVIEW_CACHE_DIR') or os.path.join(temp_dir + '-previews')),
-            default_language=(os.getenv('DEFAULT_LANGUAGE', 'en').strip() or 'en').lower(),
-            video_exts=tuple(e.lower().lstrip('.') for e in _list(os.getenv('VIDEO_EXTENSIONS', 'mp4,mkv,avi,mov,wmv,flv'))),
-            excluded_folders=frozenset(p.lower() for p in _list(os.getenv('EXCLUDED_FOLDERS', ''))),
+            default_language=(get('DEFAULT_LANGUAGE', 'en').strip() or 'en').lower(),
+            video_exts=tuple(e.lower().lstrip('.') for e in _list(get('VIDEO_EXTENSIONS', 'mp4,mkv,avi,mov,wmv,flv'))),
+            excluded_folders=frozenset(p.lower() for p in _list(get('EXCLUDED_FOLDERS', ''))),
             secret_key=os.getenv('SECRET_KEY') or secrets.token_hex(32),
-            preview_height=_int('PREVIEW_HEIGHT', 360),
-            preview_max_cache=_int('PREVIEW_MAX_CACHE', 20),
-            preview_pad_seconds=_int('PREVIEW_PAD_SECONDS', 15),
-            gif_fps=_int('GIF_FPS', 15),
-            max_concurrent_jobs=max(1, _int('MAX_CONCURRENT_JOBS', 1)),
-            max_clip_seconds=max(1, _int('MAX_CLIP_SECONDS', 600)),
-            s3_endpoint=os.getenv('S3_ENDPOINT', ''),
-            s3_region=os.getenv('S3_REGION', ''),
-            s3_bucket=os.getenv('S3_BUCKET', ''),
-            s3_key=os.getenv('S3_KEY', ''),
-            s3_secret=os.getenv('S3_SECRET', ''),
-            s3_link_format=os.getenv('S3_LINK_FORMAT', 'presigned').strip().lower() or 'presigned',
-            s3_public_url=os.getenv('S3_PUBLIC_URL', '').strip(),
-            share_expiry_days=max(0, _int('SHARE_EXPIRY_DAYS', 7)),
-            bazarr_url=os.getenv('BAZARR_URL', '').strip().rstrip('/'),
-            bazarr_api_key=os.getenv('BAZARR_API_KEY', '').strip(),
-            bazarr_provider=os.getenv('BAZARR_PROVIDER', '').strip().lower(),
-            bazarr_path_map=_path_map(os.getenv('BAZARR_PATH_MAP', '')),
-            ffmpeg_log=_bool('FFMPEG_LOG_ENABLED', False),
-            scan_log=_bool('STARTUP_SCAN_LOG_ENABLED', False),
+            preview_height=_int(get('PREVIEW_HEIGHT'), 360),
+            preview_max_cache=_int(get('PREVIEW_MAX_CACHE'), 20),
+            preview_pad_seconds=_int(get('PREVIEW_PAD_SECONDS'), 15),
+            gif_fps=_int(get('GIF_FPS'), 15),
+            max_concurrent_jobs=max(1, _int(get('MAX_CONCURRENT_JOBS'), 1)),
+            max_clip_seconds=max(1, _int(get('MAX_CLIP_SECONDS'), 600)),
+            s3_on=_bool(get('S3_ENABLED'), True),
+            s3_endpoint=get('S3_ENDPOINT', ''),
+            s3_region=get('S3_REGION', ''),
+            s3_bucket=get('S3_BUCKET', ''),
+            s3_key=get('S3_KEY', ''),
+            s3_secret=get('S3_SECRET', ''),
+            s3_link_format=get('S3_LINK_FORMAT', 'presigned').strip().lower() or 'presigned',
+            s3_public_url=get('S3_PUBLIC_URL', '').strip(),
+            share_expiry_days=max(0, _int(get('SHARE_EXPIRY_DAYS'), 7)),
+            bazarr_on=_bool(get('BAZARR_ENABLED'), True),
+            bazarr_url=get('BAZARR_URL', '').strip().rstrip('/'),
+            bazarr_api_key=get('BAZARR_API_KEY', '').strip(),
+            bazarr_provider=get('BAZARR_PROVIDER', '').strip().lower(),
+            bazarr_path_map=_path_map(get('BAZARR_PATH_MAP', '')),
+            ffmpeg_log=_bool(get('FFMPEG_LOG_ENABLED'), False),
+            scan_log=_bool(get('STARTUP_SCAN_LOG_ENABLED'), False),
         )

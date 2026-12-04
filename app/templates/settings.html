@@ -1,0 +1,226 @@
+{% extends 'base.html' %}
+{% from '_macros.html' import breadcrumbs with context %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<main class="page">
+    {{ breadcrumbs([], 'Settings') }}
+    <div class="mb-4">
+        <h1 class="page-title">Settings</h1>
+        <p class="page-subtitle">Saved in <code class="font-mono text-xs">{{ state.path }}</code>. Folder paths stay in the compose file.</p>
+    </div>
+
+    {# Saved settings that are only read at startup. #}
+    <div id="restart-banner" class="alert mb-4 border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-100{% if not state.pending %} hidden{% endif %}" role="status">
+        <i class="fas fa-rotate mt-0.5"></i>
+        <div class="flex-1">
+            <p class="font-medium">Restart JClipper to apply: <span id="restart-list">{{ state.pending | join(', ') }}</span></p>
+            <p class="hint mt-0.5 text-amber-800/80 dark:text-amber-200/70" id="restart-note">Takes a few seconds. Clips being made must finish first.</p>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm shrink-0 self-center" id="btn-restart"><i class="fas fa-rotate"></i> Restart now</button>
+    </div>
+    <div id="rescan-banner" class="alert mb-4 hidden border-blue-200 bg-blue-50 text-blue-900 dark:border-blue-900 dark:bg-blue-950/60 dark:text-blue-100" role="status">
+        <i class="fas fa-folder-tree mt-0.5"></i>
+        <p class="flex-1">Library scanning changed. Rescan to use it now (otherwise it applies on the next scan).</p>
+        <button type="button" class="btn btn-secondary btn-sm shrink-0 self-center" id="btn-rescan"><i class="fas fa-arrows-rotate"></i> Rescan</button>
+    </div>
+
+    <form id="settings-form" class="space-y-4" novalidate>
+        {% for group in groups %}
+        {% set toggle = (settings | selectattr('group', 'equalto', group) | selectattr('toggle') | list | first) %}
+        {% set on = toggle and state['values'][toggle.env] == 'true' %}
+        <section class="card card-body" aria-labelledby="g-{{ loop.index }}">
+            <div class="flex items-center justify-between gap-3{% if not toggle or on %} mb-3{% endif %}" data-group-head>
+                <div>
+                    <h2 class="text-lg font-semibold" id="g-{{ loop.index }}">{{ group }}</h2>
+                    {% if toggle %}<p class="hint">{{ toggle.help }}</p>{% endif %}
+                </div>
+                {% if toggle %}
+                <label class="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+                    <span data-switch-label>{{ 'On' if on else 'Off' }}</span>
+                    <input type="checkbox" role="switch" class="switch" data-setting="{{ toggle.env }}" data-toggle aria-label="{{ group }}" {% if on %}checked{% endif %}>
+                </label>
+                {% endif %}
+            </div>
+            {# A switched-off service folds its settings away (they're kept, just not used). #}
+            <div {% if toggle %}data-fold="{{ toggle.env }}"{% if not on %} hidden{% endif %}{% endif %}>
+            <div class="grid gap-x-6 gap-y-4 sm:grid-cols-2">
+                {% for s in settings if s.group == group and not s.toggle %}
+                {% set v = state['values'][s.env] %}
+                <div{% if s.kind in ('list', 'pathmap') or (s.help | length) > 90 %} class="sm:col-span-2"{% endif %}>
+                    {% if s.kind == 'bool' %}
+                    <label class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+                        <input type="checkbox" class="h-4 w-4" data-setting="{{ s.env }}" {% if v == 'true' %}checked{% endif %}>
+                        {{ s.label }}
+                    </label>
+                    {% else %}
+                    <label class="label flex items-center gap-2" for="s-{{ s.env }}">{{ s.label }}
+                        {% if s.restart %}<span class="badge text-[10px]" title="Read at startup: applies after a restart">restart</span>{% endif %}
+                    </label>
+                    {% if s.kind == 'secret' %}
+                    <p class="flex items-center gap-2 text-sm" id="s-{{ s.env }}">
+                        {% if v %}<span class="badge badge-green"><i class="fas fa-check mr-1"></i>Set</span>{% else %}<span class="badge">Not set</span>{% endif %}
+                        <span class="hint">Change it in the settings file, then restart.</span>
+                    </p>
+                    {% elif s.kind == 'choice' %}
+                    <select id="s-{{ s.env }}" class="input" data-setting="{{ s.env }}">
+                        {% for c in s.choices %}<option value="{{ c }}" {% if c == v %}selected{% endif %}>{{ c }}</option>{% endfor %}
+                    </select>
+                    {% elif s.kind == 'int' %}
+                    <input id="s-{{ s.env }}" type="number" inputmode="numeric" class="input" data-setting="{{ s.env }}" value="{{ v }}"{% if s.min is not none %} min="{{ s.min }}"{% endif %}{% if s.max is not none %} max="{{ s.max }}"{% endif %}>
+                    {% else %}
+                    <input id="s-{{ s.env }}" type="text" class="input{{ ' font-mono text-sm' if s.kind in ('list', 'pathmap') }}" data-setting="{{ s.env }}" value="{{ v }}" autocomplete="off" spellcheck="false"{% if s.kind == 'pathmap' %} placeholder="/bazarr/movies=/movies, /bazarr/tv=/tv"{% endif %}>
+                    {% endif %}
+                    {% endif %}
+                    {% if s.help %}<p class="hint mt-1">{{ s.help }}</p>{% endif %}
+                </div>
+                {% endfor %}
+            </div>
+            {% if toggle %}
+            {% set svc = 's3' if toggle.env == 'S3_ENABLED' else 'bazarr' %}
+            <div class="mt-4 flex flex-wrap items-start gap-3 border-t border-gray-100 pt-4 dark:border-gray-700" data-test-box>
+                <button type="button" class="btn btn-secondary btn-sm" data-test="{{ svc }}" data-group="{{ group }}"><i class="fas fa-plug-circle-check"></i> Test {{ 'S3' if svc == 's3' else 'Bazarr' }}</button>
+                <div class="min-w-0 flex-1 text-sm" data-test-result aria-live="polite">
+                    <p class="hint">Tries the values above (before saving){{ ' and uploads, reads and deletes a tiny test file' if svc == 's3' }}.</p>
+                </div>
+            </div>
+            {% endif %}
+            </div>
+        </section>
+        {% endfor %}
+
+        <div class="sticky bottom-3 z-10 flex items-center justify-end gap-3 rounded-xl border border-gray-200 bg-white/90 px-4 py-3 shadow-sm backdrop-blur dark:border-gray-700 dark:bg-gray-800/90">
+            <span class="hint mr-auto" id="dirty-note">No changes.</span>
+            <button type="button" class="btn btn-secondary" id="btn-revert" disabled>Undo changes</button>
+            <button type="submit" class="btn btn-primary" id="btn-save" disabled><i class="fas fa-floppy-disk"></i> Save</button>
+        </div>
+    </form>
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+    const form = document.getElementById('settings-form');
+    const fields = Array.from(form.querySelectorAll('[data-setting]'));
+    const read = (el) => (el.type === 'checkbox' ? (el.checked ? 'true' : 'false') : el.value.trim());
+    const write = (el, v) => { if (el.type === 'checkbox') el.checked = v === 'true'; else el.value = v; };
+    let saved = Object.fromEntries(fields.map((el) => [el.dataset.setting, read(el)]));
+    const saveBtn = document.getElementById('btn-save');
+    const revertBtn = document.getElementById('btn-revert');
+    const note = document.getElementById('dirty-note');
+
+    function changes() {
+        const out = {};
+        fields.forEach((el) => { if (read(el) !== saved[el.dataset.setting]) out[el.dataset.setting] = read(el); });
+        return out;
+    }
+    function refresh() {
+        const n = Object.keys(changes()).length;
+        saveBtn.disabled = revertBtn.disabled = !n;
+        note.textContent = n ? n + ' unsaved change' + (n > 1 ? 's' : '') + '.' : 'No changes.';
+    }
+    // On/off switches fold their section.
+    form.querySelectorAll('[data-toggle]').forEach((sw) => sw.addEventListener('change', () => {
+        const fold = form.querySelector('[data-fold="' + sw.dataset.setting + '"]');
+        fold.hidden = !sw.checked;
+        sw.closest('section').querySelector('[data-group-head]').classList.toggle('mb-3', sw.checked);
+        sw.closest('label').querySelector('[data-switch-label]').textContent = sw.checked ? 'On' : 'Off';
+    }));
+    // Test buttons: send this section's current values.
+    form.querySelectorAll('[data-test]').forEach((btn) => btn.addEventListener('click', async () => {
+        const section = btn.closest('section');
+        const out = section.querySelector('[data-test-result]');
+        const values = {};
+        section.querySelectorAll('[data-setting]').forEach((el) => { values[el.dataset.setting] = read(el); });
+        const label = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Testing…';
+        out.textContent = '';
+        try {
+            const r = await JC.api('/api/settings/test/' + btn.dataset.test, { method: 'POST', json: { values } });
+            const head = document.createElement('p');
+            head.className = 'font-medium ' + (r.ok ? 'text-green-700 dark:text-green-400' : 'text-red-600 dark:text-red-400');
+            head.innerHTML = '<i class="fas ' + (r.ok ? 'fa-circle-check' : 'fa-circle-xmark') + ' mr-1.5"></i>';
+            head.appendChild(document.createTextNode(r.message));
+            out.appendChild(head);
+            (r.steps || []).forEach((step) => {
+                const p = document.createElement('p');
+                p.className = 'hint';
+                p.innerHTML = '<i class="fas fa-check mr-1.5 text-green-600 dark:text-green-500"></i>';
+                p.appendChild(document.createTextNode(step));
+                out.appendChild(p);
+            });
+        } catch (err) {
+            const p = document.createElement('p');
+            p.className = 'text-red-600 dark:text-red-400';
+            p.textContent = err.message;
+            out.appendChild(p);
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = label;
+        }
+    }));
+    form.addEventListener('input', refresh);
+    form.addEventListener('change', refresh);
+    revertBtn.addEventListener('click', () => {
+        fields.forEach((el) => write(el, saved[el.dataset.setting]));
+        form.querySelectorAll('[data-toggle]').forEach((sw) => sw.dispatchEvent(new Event('change')));
+        refresh();
+    });
+    window.addEventListener('beforeunload', (e) => { if (Object.keys(changes()).length) { e.preventDefault(); e.returnValue = ''; } });
+
+    function showRestart(list) {
+        document.getElementById('restart-banner').classList.toggle('hidden', !list.length);
+        document.getElementById('restart-list').textContent = list.join(', ');
+    }
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const values = changes();
+        if (!Object.keys(values).length) return;
+        saveBtn.disabled = true;
+        try {
+            const res = await JC.api('/api/settings', { method: 'POST', json: { values } });
+            Object.assign(saved, values);
+            refresh();
+            showRestart(res.restart);
+            if (res.rescan) document.getElementById('rescan-banner').classList.remove('hidden');
+            JC.toast(res.restart.length ? 'Saved. Some settings apply after a restart.' : 'Saved.', 'success');
+        } catch (err) {
+            JC.toast(err.message, 'error');
+            refresh();
+        }
+    });
+
+    document.getElementById('btn-rescan').addEventListener('click', async (e) => {
+        try {
+            await JC.api('/api/library/rescan', { method: 'POST' });
+            document.getElementById('rescan-banner').classList.add('hidden');
+            JC.toast('Rescanning the library…', 'success');
+        } catch (err) { JC.toast(err.message, 'error'); }
+    });
+
+    const restartBtn = document.getElementById('btn-restart');
+    restartBtn.addEventListener('click', async () => {
+        restartBtn.disabled = true;
+        const label = restartBtn.innerHTML;
+        restartBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Restarting…';
+        try {
+            const { boot } = await JC.api('/api/settings/restart', { method: 'POST' });
+            const until = Date.now() + 90000;
+            const poll = async () => {
+                try {
+                    const st = await (await fetch('/api/settings/status', { cache: 'no-store' })).json();
+                    if (st.boot !== boot) { location.reload(); return; }
+                } catch (err) { /* down while restarting */ }
+                if (Date.now() < until) setTimeout(poll, 1000);
+                else { restartBtn.disabled = false; restartBtn.innerHTML = label; JC.toast('JClipper is taking a while to come back. Reload the page in a moment.', 'info'); }
+            };
+            setTimeout(poll, 1500);
+        } catch (err) {
+            restartBtn.disabled = false;
+            restartBtn.innerHTML = label;
+            JC.toast(err.message, 'error');
+        }
+    });
+})();
+</script>
+{% endblock %}

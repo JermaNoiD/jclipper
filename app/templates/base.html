@@ -46,6 +46,7 @@
                 </a>
                 {% endfor %}
             </nav>
+            <a href="{{ url_for('views.settings_page') }}" class="btn btn-ghost btn-icon{% if request.path.startswith('/settings') %} text-blue-600 dark:text-blue-400{% endif %}" title="Settings" aria-label="Settings"{% if request.path.startswith('/settings') %} aria-current="page"{% endif %}><i class="fas fa-gear"></i></a>
             <button type="button" id="theme-toggle" class="btn btn-ghost btn-icon" title="Toggle dark mode" aria-label="Toggle dark mode">
                 <i class="fas fa-moon"></i>
             </button>

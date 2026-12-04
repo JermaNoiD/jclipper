@@ -4,9 +4,10 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import secrets
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from flask import Flask, current_app, jsonify, render_template, request, url_for
 
@@ -23,7 +24,7 @@ from .bazarr import Bazarr
 from .search import SearchIndex
 from .sync import QuickSync
 
-__version__ = '2.13.1'
+__version__ = '2.14.0'
 
 log = logging.getLogger('jclipper')
 
@@ -41,6 +42,7 @@ class Services:
     search: SearchIndex
     quicksync: QuickSync
     nvenc: bool
+    boot_id: str = field(default_factory=lambda: secrets.token_hex(4))  # changes on every (re)start
 
     def rescan_async(self) -> bool:
         if self.library.scanning:

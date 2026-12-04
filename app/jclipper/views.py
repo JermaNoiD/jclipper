@@ -274,6 +274,14 @@ def clip(name):
                            all_tags=svc.clips.all_tags())
 
 
+@bp.route('/settings')
+def settings_page():
+    from . import settings
+    svc = services()
+    return render_template('settings.html', settings=settings.SETTINGS, groups=settings.GROUPS,
+                           state=settings.page_state(svc.config), boot_id=svc.boot_id)
+
+
 @bp.route('/shares')
 def shares_page():
     svc = services()

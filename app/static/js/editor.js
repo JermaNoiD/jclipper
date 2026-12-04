@@ -34,9 +34,12 @@
     bar.style.width = pct == null ? '' : pct + '%';
   }
 
+  // The preview plays the audio track chosen under Audio track (so mislabelled languages show up here).
+  const previewAudio = () => ($('sel-audio') ? Number($('sel-audio').value) : (cfg.defaultAudio || 0));
+  let previewedAudio = null;  // the track the loaded/loading preview was asked for
   function previewQuery(retry) {
     return '?start=' + encodeURIComponent(JC.formatTime(start)) + '&end=' + encodeURIComponent(JC.formatTime(end)) +
-      '&pad=' + pad + (retry ? '&retry=1' : '');
+      '&pad=' + pad + '&audio=' + (previewedAudio = previewAudio()) + (retry ? '&retry=1' : '');
   }
 
   async function loadPreview(retry) {
@@ -547,6 +550,14 @@
   const crf = $('rng-crf');
   const preset = $('sel-preset');
   const audioSel = $('sel-audio');
+  // Hearing the chosen track needs a preview rendered with it (track languages are sometimes mislabelled).
+  function previewChosenAudio() {
+    if (!audioSel || previewedAudio === null || previewAudio() === previewedAudio) return;
+    covered = null;
+    showOverlay('Switching the preview to this audio track…');
+    loadPreview(false);
+  }
+  if (audioSel) audioSel.addEventListener('change', previewChosenAudio);
 
   // Size choices by output width, never upscaling. Value = scale factor.
   const even = (n) => Math.max(2, Math.floor(n) - (Math.floor(n) % 2));
@@ -823,6 +834,7 @@
     crf.value = s.crf; $('crf-val').textContent = crf.value;
     if ([...preset.options].some((o) => o.value === s.preset)) preset.value = s.preset;
     if (audioSel && [...audioSel.options].some((o) => Number(o.value) === s.audio_index)) audioSel.value = String(s.audio_index);
+    previewChosenAudio();  // a clip made with another track previews with that track
     if (silentChk) silentChk.checked = !!s.silent;
     if (subsChk) subsChk.checked = !!s.burn_subs;
     if (styleSel && [...styleSel.options].some((o) => o.value === s.sub_style)) styleSel.value = s.sub_style;

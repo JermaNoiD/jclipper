@@ -12,7 +12,7 @@ Using Docker Compose:
    ```bash
    cp .env.sample .env
    ```
-   Optionally set the `S3_*` values to enable shareable links.
+   Set the folder paths there. Everything else (share links, Bazarr, defaults) can also be set later on the **Settings** page (gear icon); values in `.env` are copied into it on the first start.
 
 2. Copy the sample compose file and set your volume paths:
    ```bash
@@ -31,11 +31,14 @@ Using Docker Compose:
    ```
    The app will be accessible at `http://[server IP]:5000`.
 
-All configuration lives in `.env` (loaded via `env_file`). Key values:
-- `MOVIES_DIR`, `TV_SHOWS_DIRS`, `OUTPUT_DIR`, `DATA_DIR`: paths inside the container. Map your host dirs to these in the compose `volumes`.
+**Settings.** Folder paths come from `.env` (loaded via `env_file`): `MOVIES_DIR`, `TV_SHOWS_DIRS`, `OUTPUT_DIR`, `DATA_DIR` are paths inside the container (map your host dirs to these in the compose `volumes`), plus an optional `SECRET_KEY`. Everything else is on the **Settings** page (the gear icon) and stored in `settings.json` in `/data`. On the first start that file is created from your environment variables, so an existing `.env` carries over, keys included; after that the file wins and you can remove those variables from `.env`. Most settings apply as soon as you save; S3, the Bazarr URL and the number of clips made at once are read at startup, and the page offers **Restart now** (it restarts JClipper inside the container, after any clips being made have finished). **S3 sharing** and **Bazarr** each have an on/off switch (`S3_ENABLED`, `BAZARR_ENABLED`; on the first start they're on if that service is fully configured): switched off, the service isn't used and its settings fold away but are kept. Each has a **Test** button that tries the values in the form before you save (S3: finds the bucket, uploads, reads back without a key for basic links, and deletes a tiny test file; Bazarr: connects with the key, checks the provider and the path map's folders). Keys and secrets (`S3_KEY`, `S3_SECRET`, `BAZARR_API_KEY`) are never shown or edited on the page, since JClipper has no login: the page only says whether each is set; change them in `settings.json` (readable only by JClipper's user) and restart. `SETTINGS_FILE` can point to another file (for example a throwaway one for a test instance).
+
+The settings, as variables (for the first start, or to read in `settings.json`):
 - `S3_*`: enable share links (leave blank to disable). `S3_LINK_FORMAT=basic` (public bucket) gives rich share pages; `presigned` works with private buckets but only shares the file and expires within 7 days. `SHARE_EXPIRY_DAYS` sets the default link expiry (default 7 days; 0 = never); `S3_PUBLIC_URL` overrides the public base URL.
 - `BAZARR_URL`, `BAZARR_API_KEY`, `BAZARR_PROVIDER`, `BAZARR_PATH_MAP`: optional Bazarr connection for fetching missing subtitles (see below).
-- `EXCLUDED_FOLDERS`: comma-separated folder names to skip when scanning (e.g. `@eaDir` on Synology).
+- `DEFAULT_LANGUAGE` (default `en`): the audio track the editor starts on and the subtitles to prefer.
+- `VIDEO_EXTENSIONS`, `EXCLUDED_FOLDERS`: file types to scan, and comma-separated folder names to skip (e.g. `@eaDir` on Synology).
+- `PREVIEW_HEIGHT`, `PREVIEW_PAD_SECONDS`, `PREVIEW_MAX_CACHE`: the editor's preview size, the video kept around the selection, and how many previews are cached.
 - `MAX_CONCURRENT_JOBS`, `MAX_CLIP_SECONDS`, `GIF_FPS`: encoding limits and GIF frame rate.
 - `FFMPEG_LOG_ENABLED`, `STARTUP_SCAN_LOG_ENABLED`: extra console logging.
 
@@ -58,8 +61,8 @@ The Movies page filters by library folder, **year** (type `1994`, a decade like 
 #### Where subtitles come from
 1. **An `.srt` next to the video** (`Movie.srt` or `Movie.en.srt`; `DEFAULT_LANGUAGE` is preferred). This matches a Plex-style library layout.
 2. **Subtitles embedded in the video file.** After each scan, JClipper checks videos without an `.srt` for a text subtitle track in your language (it reads only the file header, and the results are cached). These show an **Embedded** badge. The first time you open one, JClipper reads the track out of the file, which can take a minute or two for large files since the whole file has to be read, and keeps a copy in `OUTPUT_DIR/.jclipper/subs/`. After that it opens instantly. Your library is never written to. Forced (signs-only) tracks are skipped, and regular tracks are preferred over SDH.
-3. **Bazarr** (optional). Videos with no usable subtitles (none at all, or only picture-based PGS/VobSub subtitles, which can't be searched) get a **Find** button. JClipper does what Bazarr's *Manual search* does: it lists every provider's candidates, picks one, and has Bazarr download exactly that, so minimum scores and fallback settings don't get in the way. Set `BAZARR_PROVIDER=whisperai` to always use Whisper transcriptions (accurate to your exact copy, unlike downloads that can be for a different cut); leave it blank for the best-scoring candidate. Transcriptions can take a while; the page shows progress, and you can leave and come back.
-   Set `BAZARR_URL` and `BAZARR_API_KEY`; JClipper matches videos to Radarr/Sonarr by file path (`BAZARR_PATH_MAP` translates paths if the containers mount the library differently). The movie or show needs a languages profile in Bazarr. Bazarr saves the `.srt` next to the video, and JClipper picks it up.
+3. **Bazarr** (optional). Videos with no usable subtitles (none at all, or only picture-based PGS/VobSub subtitles, which can't be searched) get a **Find** button. JClipper does what Bazarr's *Manual search* does: it lists every provider's candidates, picks one, and has Bazarr download exactly that, so minimum scores and fallback settings don't get in the way. Set the provider to `whisperai` (`BAZARR_PROVIDER`) to always use Whisper transcriptions (accurate to your exact copy, unlike downloads that can be for a different cut); leave it blank for the best-scoring candidate. Transcriptions can take a while; the page shows progress, and you can leave and come back.
+   Switch **Bazarr** on in Settings and enter its URL (the API key, `BAZARR_API_KEY`, goes in `.env` before the first start or in `settings.json`); **Test Bazarr** checks the connection. JClipper matches videos to Radarr/Sonarr by file path (`BAZARR_PATH_MAP` translates paths if the containers mount the library differently). The movie or show needs a languages profile in Bazarr. Bazarr saves the `.srt` next to the video, and JClipper picks it up.
 
 For TV shows, **Search all subtitles** (or **Search this season**) opens Search limited to that show or season, using the same index and fuzzy matching (and Supercut), with a season picker. If some episodes only have embedded subtitles, **Read them now** makes them searchable.
 
@@ -84,7 +87,7 @@ The selection moves with the subtitles (it was picked from their times), and bur
 ### 3. Trim and choose the output
 - The preview shows your range with some context around it. Drag the yellow handles, type exact times, nudge by ±0.1s, or press **I** / **O** to set start/end at the playhead. Subtitle lines are marked on the timeline. Increase **Context** if you need to reach further.
 - **Format**: MP4 (video + audio), GIF (palette-optimised, defaults to ~480px wide), MP3 or WAV (audio only).
-- **Size**, **Audio track** (multi-audio files), **Silent**, **Burn in subtitles**, and **Advanced** quality/speed settings for MP4. Your choices are remembered.
+- **Size**, **Audio track** (multi-audio files; the preview plays the chosen track, so you can check a mislabelled language before encoding), **Silent**, **Burn in subtitles**, and **Advanced** quality/speed settings for MP4. Your choices are remembered.
 - **Subtitle style** (when burning in): *Classic* (as before), *Clean* (bold), *Boxed* (white on a dark box) or *Meme* (big white Impact-style capitals with a black outline), at the bottom or top.
 - **Captions**: your own top and/or bottom text in meme style, over the whole clip. Works for MP4 and GIF, and together with subtitles (subtitle lines move up out of the way). The preview shows what will be burned in.
 - **Fit for Discord**: off by default. Turn it on and pick 10 MB (free), 50 MB (Nitro Basic) or 500 MB (Nitro); JClipper picks the bitrate, and lowers the resolution (GIF: size and frame rate) as far as needed to stay under the limit, re-encoding smaller if the first try is still too big. Clips too long to fit at all are refused up front.
@@ -99,7 +102,7 @@ Star clips (☆ on the thumbnail or the clip page) and give them **tags** (on th
 The Clips page has two views, switched with **Cards / Condensed** under the filter bar and remembered on each device. **Condensed** is a reaction board for your phone: a tight grid of tiles with the same search and filters, where one tap does what you pick as the **Tap Action**: **Open clip** (the default), **Play here** (plays in the tile; tap again to stop), **Play sound only** (a soundboard; audio clips are included), **Copy link** (with S3 configured), **Share** (the share sheet; only offered on devices that can share files, i.e. phones), or **Download**. For Copy link, **Link expires** sets how long the link lasts (default: `SHARE_EXPIRY_DAYS`). Each copy sets the expiry to that from now, longer or shorter, on the same link, so changing it and copying again updates a link you've already shared. Both settings are remembered on each device. Add `/clips?view=condensed` to your home screen for one-tap reactions (old `/board` links open it too).
 
 ### 5. Share links (S3)
-The **Share link** panel on a clip page uploads the clip to its own folder in the bucket:
+Turn on **Share links** under S3 sharing in Settings and fill in the endpoint, region and bucket (the keys, `S3_KEY` and `S3_SECRET`, go in `.env` before the first start or in `settings.json`); **Test S3** checks the bucket, uploads and reads back a tiny file, and removes it again. The **Share link** panel on a clip page uploads the clip to its own folder in the bucket:
 
 ```
 <bucket>/<clip>/clip.mp4   the clip (or .gif / .mp3 / .wav)
@@ -107,7 +110,7 @@ The **Share link** panel on a clip page uploads the clip to its own folder in th
 <bucket>/<clip>/clip.html  the link you share
 ```
 
-`clip.html` carries the Open Graph tags that Discord and Apple Messages use for rich link previews (Facebook Messenger reads the tags but currently won't show a card for self-hosted links). Its look and buttons (Download, Copy link, Share, expiry note) come from shared files in `<bucket>/_share/` (`share.css`, `share.html`, `share.js`). JClipper keeps those in sync with `app/static/share/`, so edit them there and redeploy to restyle every share page. If they're missing, a share page simply shows the clip.
+`clip.html` carries the Open Graph tags that Discord and Apple Messages use for rich link previews (Facebook Messenger reads the tags but currently won't show a card for self-hosted links). Its look and buttons (Download, Copy link, Share, expiry note; on iPhones and iPads Download opens the share sheet, with Save Video / Save to Files, because Safari won't download videos from a link) come from shared files in `<bucket>/_share/` (`share.css`, `share.html`, `share.js`). JClipper keeps those in sync with `app/static/share/`, so edit them there and redeploy to restyle every share page. If they're missing, a share page simply shows the clip.
 
 Links can expire (never, 1 day ... 1 year; default `SHARE_EXPIRY_DAYS`). Expired shares are removed from the bucket automatically (checked every 10 minutes). **Remove link**, deleting a clip and **Delete all** also delete its files from S3 (including uploads from older versions); if S3 is unreachable the deletion is retried later. Re-sharing a clip re-uploads any of its files that went missing from the bucket.
 
