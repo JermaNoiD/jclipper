@@ -33,6 +33,60 @@
     return ok;
   }
 
+  function phoneCanSaveFiles() {
+    if (!navigator.canShare || !window.matchMedia || !window.matchMedia('(pointer: coarse)').matches) return false;
+    try { return navigator.canShare({ files: [new File([''], 'x.mp4', { type: 'video/mp4' })] }); } catch (e) { return false; }
+  }
+
+  function setupPhoneSave(btn) {
+    var file = null, busy = false;
+    var label = btn.lastChild;  // the "Download" text after the icon
+    var saveLabel = clip.kind === 'audio' ? 'Save audio' : clip.kind === 'gif' ? 'Save GIF' : 'Save video';
+    function setLabel(t) { if (label && label.nodeType === 3) label.textContent = ' ' + t + ' '; }
+    function getFile() {
+      if (file) return Promise.resolve(file);
+      return fetch(clip.file).then(function (r) {
+        if (!r.ok) throw new Error('download ' + r.status);
+        return r.blob();
+      }).then(function (blob) {
+        file = new File([blob], clip.downloadName || 'clip', { type: blob.type || 'application/octet-stream' });
+        return file;
+      });
+    }
+    function saveByLink(f) {  // last resort: a blob link (Safari shows its download prompt for these)
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(f);
+      a.download = f.name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 60000);
+    }
+    btn.addEventListener('click', function (e) {
+      e.preventDefault();
+      if (busy) return;
+      busy = true;
+      var ready = !!file;
+      if (!ready) { setLabel('Preparing\u2026'); btn.setAttribute('aria-busy', 'true'); }
+      getFile().then(function (f) {
+        if (!navigator.canShare({ files: [f] })) { saveByLink(f); setLabel('Download'); return; }
+        return navigator.share({ files: [f], title: clip.title }).then(function () {
+          setLabel('Download');
+        }, function (err) {
+          if (err && err.name === 'AbortError') { setLabel('Download'); return; }  // closed the sheet
+          // The tap's permission ran out while the file downloaded: the next tap shares right away.
+          if (err && err.name === 'NotAllowedError' && !ready) { setLabel(saveLabel); return; }
+          saveByLink(f);
+          setLabel('Download');
+        });
+      }).catch(function () {
+        setLabel('Download');
+        window.location.href = clip.file;  // couldn't fetch it here: open it the old way
+      }).then(function () {
+        busy = false;
+        btn.removeAttribute('aria-busy');
+      });
+    });
+  }
+
   fetch(layoutUrl, { cache: 'no-cache' })
     .then(function (r) { if (!r.ok) throw new Error('layout ' + r.status); return r.text(); })
     .then(function (html) {
@@ -62,7 +116,14 @@
       slot.replaceWith(mediaEl);
 
       var dl = q('[data-jc-download]');
-      if (dl) { dl.setAttribute('href', clip.file); dl.setAttribute('download', clip.downloadName || clip.file); }
+      if (dl) {
+        dl.setAttribute('href', clip.file);
+        dl.setAttribute('download', clip.downloadName || clip.file);
+        // iPhone/iPad Safari ignores `download` for media and opens its own player with no way to save.
+        // On touch devices that can share files, hand the file to the share sheet instead
+        // (Save Video / Save Image / Save to Files). Computers keep the plain download link.
+        if (phoneCanSaveFiles()) setupPhoneSave(dl);
+      }
 
       var toastEl = q('[data-jc-toast]');
       var toastTimer;
