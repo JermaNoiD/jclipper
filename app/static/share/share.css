@@ -35,6 +35,8 @@ body.jc-enhanced { min-height: 100vh; min-height: 100dvh; display: flex; flex-di
 .jc-expired { padding: 3rem 1rem; text-align: center; color: var(--muted); }
 .jc-header, .jc-main, .jc-footer { width: 100%; }
 .jc-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem 1rem; max-width: 56rem; margin: auto auto 0; padding: 0 1rem 2rem; font-size: .75rem; color: var(--muted); }
+.jc-footer > span a { color: inherit; text-decoration: none; }
+.jc-footer > span a:hover { color: var(--text); text-decoration: underline; }
 .jc-links { display: flex; align-items: center; margin-right: -.5rem; }
 .jc-links a { display: inline-flex; padding: .5rem; border-radius: .5rem; color: inherit; transition: background-color .15s, color .15s; }
 .jc-links a:hover { background: var(--btn2); color: var(--text); }

@@ -46,22 +46,27 @@ def test_favorites_tags_and_filters(client, svc):
     assert '#kenobi' not in page and '#reactions' not in page  # tags are shown without a hash
     assert 'data-filter-bar data-target="#clip-grid"' in page and 'data-add-fav' in page
     assert '<option value="reactions">reactions (2)</option>' in page and 'data-tag-link="kenobi"' in page
+    # Tags are a type-to-find box like titles (a long list in a dropdown is hard to use).
+    tag_box = page[page.index('aria-label="Filter by tag"') - 400:page.index('reactions (2)')]
+    assert 'data-combo' in tag_box and '<select data-add="tag" data-icon="fas fa-tag" hidden>' in tag_box
     assert f'data-fav="1" data-tags="kenobi|reactions"' in page
 
     clip_page = client.get(f'/clips/{a}').get_data(as_text=True)
     assert 'id="tag-editor"' in clip_page and '<option value="reactions">' in clip_page
     assert 'aria-pressed="true" title="Remove from favourites"' in clip_page
 
-    board = client.get('/board').get_data(as_text=True)
-    assert 'Reaction board' in board and 'data-board-tap' in board and 'id="board" class="grid' in board
-    assert 'id="board-action"' in board and '<option value="download">' in board
+    # The condensed view (the old reaction board): tiles, and a Tap Action choice that starts at Open clip.
+    board = client.get('/clips?view=condensed').get_data(as_text=True)
+    assert 'class="board-tile group"' in board and 'data-view="condensed"' in board and 'class="board-tile group"' not in page
+    assert 'id="board-action"' in board and '<option value="download">' in board and 'id="board-action"' not in page
+    assert re.search(r'id="board-action"[^>]*>\s*<option value="open">Open clip</option>', board)
     assert 'id="board-expiry"' not in board  # no S3 in this app: no link options
     # Play on the board: the whole clip, or only its sound (GIFs have none).
     assert '<option value="play">Play here</option>' in board and '<option value="sound">Play sound only</option>' in board
     assert 'data-format="mp4" data-sound="1"' in board and 'data-format="gif" data-sound="0"' in board
     # Clip type is a filter pill too (on the Board and the Clips page).
     assert '<option value="gif" data-label="GIF">GIF (1)</option>' in board and 'data-add="format"' in page
-    assert 'data-filter-bar data-target="#board" data-default-fav' in board  # favourites by default once something is starred
+    assert 'data-filter-bar data-target="#clip-grid">' in board  # same filters as the cards, no favourites default
     assert 'data-title="Test Movie (2020)" data-year="2020"' in board
     # Un-starring is stored too.
     assert patch(client, url, {'favorite': False}).get_json()['favorite'] is False
@@ -70,9 +75,23 @@ def test_favorites_tags_and_filters(client, svc):
 
 
 def test_board_empty(client, svc):
-    page = client.get('/board').get_data(as_text=True)
-    assert 'Reaction board' in page and 'No clips yet' in page
-    assert 'href="/board"' in client.get('/').get_data(as_text=True)  # in the menu
+    page = client.get('/clips?view=condensed').get_data(as_text=True)
+    assert 'No clips yet' in page
+    assert 'href="/board"' not in client.get('/').get_data(as_text=True)  # no separate menu item any more
+
+
+def test_clips_view_is_remembered_and_board_redirects(client, svc):
+    r = client.get('/clips?view=condensed')
+    assert 'jc_clips_view=condensed' in r.headers.get('Set-Cookie', '')
+    assert 'data-view="condensed"' in client.get('/clips').get_data(as_text=True)  # the cookie picks the view
+    assert 'data-view="cards"' in client.get('/clips?view=cards').get_data(as_text=True)
+    assert 'data-view="cards"' in client.get('/clips').get_data(as_text=True)
+    assert 'data-view="cards"' in client.get('/clips?view=bogus').get_data(as_text=True)
+    # Old Board links (bookmarks, home-screen icons) open the condensed view with their filters.
+    r = client.get('/board?tag=funny&tag=sad&fav=1')
+    assert r.status_code == 302
+    loc = r.headers['Location']
+    assert loc.startswith('/clips?') and 'view=condensed' in loc and 'tag=funny' in loc and 'tag=sad' in loc and 'fav=1' in loc
 
 
 @needs_ffmpeg
@@ -124,7 +143,7 @@ def test_clip_page_links_edit_a_copy_and_movie_filters(client, svc):
 def test_board_includes_audio_clips(client, svc):
     a = _make_clip(client, svc, '0.5', '1.5', 'mp3')
     try:
-        board = client.get('/board').get_data(as_text=True)
+        board = client.get('/clips?view=condensed').get_data(as_text=True)
         assert f'{a}' in board and 'data-format="mp3" data-sound="1"' in board and 'fa-music' in board
     finally:
         svc.clips.delete(a)
@@ -173,7 +192,7 @@ def test_clips_remember_what_is_said(client, svc):
         assert '<span class="clip-lines-preview">General Kenobi! You are a bold one. / Kill him.</span>' in clips  # folds open
         assert '“General Kenobi! You are a bold one. / Kill him.”' in client.get(f'/clips/{a}').get_data(as_text=True)
         assert 'general kenobi! you are a bold one. / kill him.' in clips  # in the searchable data-name
-        assert 'class="board-lines">“General Kenobi!' in client.get('/board?fav=0').get_data(as_text=True)
+        assert 'class="board-lines">“General Kenobi!' in client.get('/clips?view=condensed').get_data(as_text=True)
         # Older clips (no 'lines' saved) get them from the subtitles after a scan.
         meta = svc.clips.read_meta(a)
         meta.pop('lines')

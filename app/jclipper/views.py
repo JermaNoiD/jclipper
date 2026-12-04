@@ -5,7 +5,7 @@ import os
 import re
 from urllib.parse import urlparse
 
-from flask import Blueprint, abort, current_app, redirect, render_template, request, send_file, url_for
+from flask import Blueprint, abort, current_app, make_response, redirect, render_template, request, send_file, url_for
 
 from . import media as ff
 from .supercut import MAX_LINES as SUPERCUT_MAX_LINES
@@ -54,6 +54,10 @@ def breadcrumbs_for(m) -> list[tuple[str, str | None]]:
 
 
 # ----- browse ---------------------------------------------------------------
+
+# Clips page views: 'cards' (full cards) or 'condensed' (the reaction-board tiles), remembered per device.
+VIEWS = ('cards', 'condensed')
+VIEW_COOKIE = 'jc_clips_view'
 
 @bp.route('/')
 def home():
@@ -222,25 +226,33 @@ def clip_or_404(name: str):
 
 @bp.route('/clips')
 def clips():
+    """All clips, as cards or condensed tiles (the old reaction board). The view comes from ?view= and is
+    remembered per device in a cookie, so only that view is built."""
     svc = services()
-    clips = svc.clips.list()
-    return render_template('clips.html', clips=clips, tags=svc.clips.all_tags(clips),
-                           jobs=[job_json(j) for j in svc.jobs.recent(0)])
+    clips = svc.clips.list()  # audio clips too: in the condensed view they make a soundboard
+    chosen = request.args.get('view')
+    view = chosen if chosen in VIEWS else request.cookies.get(VIEW_COOKIE)
+    view = view if view in VIEWS else 'cards'
+    resp = make_response(render_template('clips.html', clips=clips, tags=svc.clips.all_tags(clips), view=view,
+                                         jobs=[job_json(j) for j in svc.jobs.recent(0)]))
+    if chosen in VIEWS:
+        resp.set_cookie(VIEW_COOKIE, chosen, max_age=365 * 86400, samesite='Lax')
+    return resp
 
 
 @bp.route('/clips/<name>/card')
 def clip_card(name):
-    """One Clips-page card (the page swaps it in for a finished job's placeholder)."""
-    return render_template('_clip_card.html', clip=clip_or_404(name))
+    """One Clips-page card or condensed tile (the page swaps it in for a finished job's placeholder)."""
+    tpl = '_clip_tile.html' if request.args.get('view') == 'condensed' else '_clip_card.html'
+    return render_template(tpl, clip=clip_or_404(name))
 
 
 @bp.route('/board')
 def board():
-    """Reaction board: favourites (or everything / a tag) as a dense, phone-first grid; tap to copy a link."""
-    svc = services()
-    clips = svc.clips.list()  # audio clips too: they make a soundboard
-    return render_template('board.html', clips=clips, tags=svc.clips.all_tags(clips),
-                           has_favorites=any(c.favorite for c in clips))
+    """The reaction board is now the Clips page's condensed view; old links and home-screen icons land there."""
+    args = request.args.to_dict(flat=False)
+    args['view'] = 'condensed'
+    return redirect(url_for('views.clips', **args))
 
 
 @bp.route('/clips/<name>')

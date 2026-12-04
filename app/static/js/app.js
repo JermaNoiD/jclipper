@@ -290,6 +290,159 @@
     }
   });
 
+  // ----- dropdowns ------------------------------------------------------------
+  // Every <select class="input"> gets an app-styled list instead of the system menu (which on macOS
+  // opens over the box, off-centre). The real <select> stays in the page, hidden, and remains the
+  // source of truth: picking an item sets its value and fires 'input' + 'change' on it, so page code
+  // keeps working, and options, disabled states and programmatic value changes show up here.
+  JC.enhanceSelect = function (sel) {
+    if (sel.dataset.enhanced || sel.multiple || sel.size > 1 || sel.hidden || sel.closest('[data-combo]')) return;
+    sel.dataset.enhanced = '1';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = sel.className + ' select-btn';
+    btn.setAttribute('aria-haspopup', 'listbox');
+    btn.setAttribute('aria-expanded', 'false');
+    const label = sel.getAttribute('aria-label') || (sel.labels && sel.labels[0] ? sel.labels[0].textContent.trim() : '');
+    if (label) btn.setAttribute('aria-label', label);
+    if (sel.title) btn.title = sel.title;
+    const text = document.createElement('span');
+    text.className = 'select-btn-text';
+    btn.appendChild(text);
+    // Keep the width the native select had (sized to its longest option), so picking doesn't resize it.
+    const w = sel.getBoundingClientRect().width;
+    if (w && !/\bw-full\b/.test(sel.className)) btn.style.minWidth = Math.ceil(w) + 'px';
+    sel.style.display = 'none';
+    sel.after(btn);
+
+    const sync = () => {
+      const o = sel.options[sel.selectedIndex];
+      text.textContent = o ? o.textContent : '';
+      btn.disabled = sel.disabled;
+    };
+    // Programmatic changes (sel.value = …) don't fire events: watch the setters too.
+    ['value', 'selectedIndex'].forEach((prop) => {
+      const d = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, prop);
+      Object.defineProperty(sel, prop, { configurable: true, get() { return d.get.call(this); }, set(v) { d.set.call(this, v); sync(); } });
+    });
+    sel.addEventListener('change', sync);
+    new MutationObserver(sync).observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'selected', 'label'] });
+    sync();
+
+    let pop = null, items = [], cursor = -1;
+    function close(focus) {
+      if (!pop) return;
+      pop.remove();
+      pop = null;
+      btn.setAttribute('aria-expanded', 'false');
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onScroll);
+      document.removeEventListener('pointerdown', onOutside, true);
+      if (focus) btn.focus();
+    }
+    function onScroll(e) { if (!pop || !pop.contains(e.target)) close(false); }
+    function onOutside(e) { if (pop && !pop.contains(e.target) && !btn.contains(e.target)) close(false); }
+    function highlight(i) {
+      cursor = i;
+      items.forEach((li, n) => li.classList.toggle('combo-active', n === i));
+      if (items[i]) items[i].scrollIntoView({ block: 'nearest' });
+    }
+    function move(step) {
+      if (!items.length) return;
+      let i = cursor;
+      for (let n = 0; n < items.length; n++) {
+        i = (i + step + items.length) % items.length;
+        if (!items[i].dataset.disabled) return highlight(i);
+      }
+    }
+    function pick(i) {
+      const li = items[i];
+      if (!li || li.dataset.disabled) return;
+      const changed = sel.selectedIndex !== Number(li.dataset.index);
+      sel.selectedIndex = Number(li.dataset.index);
+      close(true);
+      if (changed) {
+        sel.dispatchEvent(new Event('input', { bubbles: true }));
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }
+    function open() {
+      if (pop || sel.disabled) return;
+      pop = document.createElement('ul');
+      pop.className = 'select-pop';
+      pop.setAttribute('role', 'listbox');
+      items = [...sel.options].map((o, i) => {
+        if (o.hidden || (!o.value && sel.dataset.add)) return null;  // filter prompts ("+ Type") aren't choices
+        const li = document.createElement('li');
+        li.className = 'combo-item select-item' + (o.disabled ? ' select-disabled' : '');
+        li.setAttribute('role', 'option');
+        li.setAttribute('aria-selected', String(i === sel.selectedIndex));
+        li.dataset.index = i;
+        if (o.disabled) li.dataset.disabled = '1';
+        const check = document.createElement('i');
+        check.className = 'fas fa-check select-check' + (i === sel.selectedIndex ? '' : ' invisible');
+        li.append(check, document.createTextNode(o.textContent));
+        return li;
+      }).filter(Boolean);
+      items.forEach((li, n) => {
+        li.addEventListener('pointerdown', (e) => e.preventDefault());  // keep focus on the button
+        li.addEventListener('click', () => pick(n));
+        li.addEventListener('pointermove', () => { if (!li.dataset.disabled && cursor !== n) highlight(n); });
+        pop.appendChild(li);
+      });
+      // Inside a modal <dialog> the list must live in the dialog (the top layer), else it's hidden behind it.
+      (sel.closest('dialog[open]') || document.body).appendChild(pop);
+      const r = btn.getBoundingClientRect();
+      const below = window.innerHeight - r.bottom - 8, above = r.top - 8;
+      const up = below < Math.min(pop.scrollHeight, 240) && above > below;
+      pop.style.minWidth = r.width + 'px';
+      pop.style.maxHeight = Math.max(120, Math.min(320, up ? above : below)) + 'px';
+      const left = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8));
+      pop.style.left = left + 'px';
+      pop.style.top = (up ? r.top - 4 - pop.offsetHeight : r.bottom + 4) + 'px';
+      btn.setAttribute('aria-expanded', 'true');
+      highlight(items.findIndex((li) => Number(li.dataset.index) === sel.selectedIndex));
+      window.addEventListener('scroll', onScroll, true);
+      window.addEventListener('resize', onScroll);
+      document.addEventListener('pointerdown', onOutside, true);
+    }
+    btn.addEventListener('click', () => (pop ? close(true) : open()));
+    btn.addEventListener('keydown', (e) => {
+      if (!pop) {
+        if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) { e.preventDefault(); open(); }
+        return;
+      }
+      if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+      else if (e.key === 'Home') { e.preventDefault(); cursor = -1; move(1); }
+      else if (e.key === 'End') { e.preventDefault(); cursor = items.length; move(-1); }
+      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(cursor); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }  // don't close a dialog too
+      else if (e.key === 'Tab') close(false);
+      else if (e.key.length === 1) {  // type-ahead: jump to the next item starting with that letter
+        const k = e.key.toLowerCase();
+        const n = items.findIndex((li, i) => i > cursor && !li.dataset.disabled && li.textContent.trim().toLowerCase().startsWith(k));
+        const m = n >= 0 ? n : items.findIndex((li) => !li.dataset.disabled && li.textContent.trim().toLowerCase().startsWith(k));
+        if (m >= 0) highlight(m);
+      }
+    });
+    // A <label> around (or for) the select should open this list, not focus the hidden select.
+    if (sel.labels) [...sel.labels].forEach((l) => l.addEventListener('click', (e) => {
+      if (btn.contains(e.target) || (pop && pop.contains(e.target))) return;
+      e.preventDefault();
+      btn.focus();
+    }));
+  };
+  JC.enhanceSelects = (root) => (root || document).querySelectorAll('select.input').forEach(JC.enhanceSelect);
+  document.addEventListener('DOMContentLoaded', () => {
+    JC.enhanceSelects();
+    new MutationObserver((muts) => muts.forEach((m) => m.addedNodes.forEach((n) => {
+      if (n.nodeType !== 1) return;
+      if (n.matches('select.input')) JC.enhanceSelect(n);
+      else JC.enhanceSelects(n);
+    }))).observe(document.body, { childList: true, subtree: true });
+  });
+
   // ----- theme ----------------------------------------------------------------
   function applyTheme(dark) {
     document.documentElement.classList.toggle('dark', dark);
@@ -468,14 +621,14 @@
       const sel = combo.querySelector('select[data-add]');
       const box = combo.querySelector('[data-combo-list]');
       const kind = sel.dataset.add;
-      const items = [...sel.options].filter((o) => o.value).map((o) => ({ value: o.value, text: o.textContent, key: JC.fold(o.dataset.label || o.textContent) }));
+      const items = [...sel.options].filter((o) => o.value).map((o) => ({ value: o.value, text: o.textContent, key: JC.fold(o.dataset.label || o.textContent.replace(/\s*\(\d+\)$/, '')) }));  // match the name, not the count
       let shown = [], cursor = 0;
       function close() { box.classList.add('hidden'); input.setAttribute('aria-expanded', 'false'); }
       function draw() {
         const q = JC.fold(input.value).split(' ').filter(Boolean);
         shown = items.filter((it) => !state[kind].includes(it.value) && JC.fuzzyMatch(q, it.key));
         if (q.length) shown.sort((a, b) => (b.key.startsWith(q.join(' ')) - a.key.startsWith(q.join(' '))) || a.key.localeCompare(b.key));
-        shown = shown.slice(0, 8);
+        shown = shown.slice(0, 8);  // keep it short: typing narrows it down
         cursor = Math.min(cursor, Math.max(0, shown.length - 1));
         box.textContent = '';
         if (!shown.length) {
@@ -494,6 +647,15 @@
         });
         box.classList.remove('hidden');
         input.setAttribute('aria-expanded', 'true');
+        // Fit the list to the screen: scroll inside it (never stretch the page), and open upward if
+        // there's more room above.
+        const r = input.getBoundingClientRect();
+        const below = window.innerHeight - r.bottom - 12, above = r.top - 12;
+        const up = below < 200 && above > below;
+        box.classList.toggle('combo-up', up);
+        box.style.maxHeight = Math.max(120, Math.min(320, up ? above : below)) + 'px';
+        const act = box.querySelector('.combo-active');
+        if (act) act.scrollIntoView({ block: 'nearest' });
       }
       function pick(it) { api.add(kind, it.value); input.value = ''; cursor = 0; close(); input.blur(); }
       input.addEventListener('input', () => { cursor = 0; draw(); });

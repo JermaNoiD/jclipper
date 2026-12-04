@@ -17,31 +17,39 @@
 {#- Filter bar for clip lists (Clips page, Board). Pick a movie/show, year or tag from the dropdowns, or
     Favourites: each becomes a removable pill. Several pills of one kind match any of them; different kinds
     must all match. Wired up by JC.filterBar (app.js); `caller()` adds extra items to the controls row. -#}
+{# Filter-bar "type to find" box for long lists (titles, tags): fuzzy matches from the hidden select's
+   options (the caller's <option>s), picked with a click or Enter. Wired up by JC.filterBar. #}
+{% macro combo_filter(kind, icon, placeholder, label, short=False) -%}
+<div class="relative" data-combo>
+    <input type="text" class="input filter-add{{ ' filter-short' if short }}" placeholder="{{ placeholder }}" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-label="{{ label }}">
+    <ul class="combo-list hidden" role="listbox" data-combo-list></ul>
+    <select data-add="{{ kind }}" data-icon="{{ icon }}" hidden>
+        <option value=""></option>
+        {{ caller(None) }}
+    </select>
+</div>
+{%- endmacro %}
+
 {% macro filter_bar(clips, tags, target, id='filters', default_fav=False) -%}
 {% set titles = clips | rejectattr('supercut') | map(attribute='title') | list %}
 <div id="{{ id }}" data-filter-bar data-target="{{ target }}"{% if default_fav %} data-default-fav{% endif %}>
     <div class="flex flex-wrap items-center gap-2">
-        {# Type to find a title (any word order, punctuation ignored), then pick it from the list. #}
-        <div class="relative" data-combo>
-            <input type="text" class="input filter-add" placeholder="+ Movie or show" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-label="Filter by movie or show">
-            <ul class="combo-list hidden" role="listbox" data-combo-list></ul>
-            <select data-add="title" data-icon="fas fa-film" hidden>
-                <option value=""></option>
-                {% for t in titles | unique | sort %}<option value="{{ t }}">{{ t }} ({{ titles | select('equalto', t) | list | length }})</option>{% endfor %}
-            </select>
-        </div>
-        <input type="text" class="input filter-add filter-year" data-add-text="year" data-icon="far fa-calendar" placeholder="+ Year" inputmode="numeric" autocomplete="off" enterkeyhint="done" aria-label="Filter by year: type a year (1994), a decade (1990s) or unknown" title="Type a year (1994), a decade (1990s) or &quot;unknown&quot;, then Enter">
+        {# Typed fields first (title, year, tag), then the short dropdown and the Favourites toggle.
+           Title and tag: type to find (any word order, punctuation ignored), then pick from the list. #}
+        {% call(dummy) combo_filter('title', 'fas fa-film', '+ Movie or show', 'Filter by movie or show') %}
+        {% for t in titles | unique | sort %}<option value="{{ t }}">{{ t }} ({{ titles | select('equalto', t) | list | length }})</option>{% endfor %}
+        {% endcall %}
+        <input type="text" class="input filter-add filter-short" data-add-text="year" data-icon="far fa-calendar" placeholder="+ Year" inputmode="numeric" autocomplete="off" enterkeyhint="done" aria-label="Filter by year: type a year (1994), a decade (1990s) or unknown" title="Type a year (1994), a decade (1990s) or &quot;unknown&quot;, then Enter">
+        {% if tags %}
+        {% call(dummy) combo_filter('tag', 'fas fa-tag', '+ Tag', 'Filter by tag', short=True) %}
+        {% for tag, n in tags %}<option value="{{ tag }}">{{ tag }} ({{ n }})</option>{% endfor %}
+        {% endcall %}
+        {% endif %}
         {% set formats = clips | map(attribute='format') | unique | sort | list %}
         {% if formats | length > 1 %}
         <select class="input filter-add" data-add="format" data-icon="fas fa-file-video" aria-label="Filter by clip type">
             <option value="">+ Type</option>
             {% for f in formats %}<option value="{{ f }}" data-label="{{ f | upper }}">{{ f | upper }} ({{ clips | selectattr('format', 'equalto', f) | list | length }})</option>{% endfor %}
-        </select>
-        {% endif %}
-        {% if tags %}
-        <select class="input filter-add" data-add="tag" data-icon="fas fa-tag" aria-label="Filter by tag">
-            <option value="">+ Tag</option>
-            {% for tag, n in tags %}<option value="{{ tag }}">{{ tag }} ({{ n }})</option>{% endfor %}
         </select>
         {% endif %}
         <button type="button" class="input filter-add filter-toggle" data-add-fav aria-pressed="false"><i class="fas fa-star text-amber-500"></i>Favourites</button>

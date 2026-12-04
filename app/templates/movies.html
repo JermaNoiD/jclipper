@@ -28,7 +28,7 @@
                     {% for g in groups %}<option value="{{ g }}" data-label="{{ g | capitalize }}">{{ g | capitalize }}</option>{% endfor %}
                 </select>
                 {% endif %}
-                <input type="text" class="input filter-add filter-year" data-add-text="year" data-icon="far fa-calendar" placeholder="+ Year" inputmode="numeric" autocomplete="off" enterkeyhint="done" aria-label="Filter by year: type a year (1994), a decade (1990s) or unknown" title="Type a year (1994), a decade (1990s) or &quot;unknown&quot;, then Enter">
+                <input type="text" class="input filter-add filter-short" data-add-text="year" data-icon="far fa-calendar" placeholder="+ Year" inputmode="numeric" autocomplete="off" enterkeyhint="done" aria-label="Filter by year: type a year (1994), a decade (1990s) or unknown" title="Type a year (1994), a decade (1990s) or &quot;unknown&quot;, then Enter">
                 <select class="input filter-add" data-add="subs" data-icon="fas fa-closed-captioning" aria-label="Filter by subtitles">
                     <option value="">+ Subtitles</option>
                     <option value="available" data-label="Subtitles available">Available</option>

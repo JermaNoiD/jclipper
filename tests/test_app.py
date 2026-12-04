@@ -261,7 +261,7 @@ def test_footer_has_copyright_version_and_links(client, svc):
     for url in ['/', '/clips', '/media/doesnotexist']:  # including error pages
         page = client.get(url).get_data(as_text=True)
         footer = page.split('<footer', 1)[1].split('</footer>', 1)[0]
-        assert '&copy; 2026 JermaNoiD' in footer and f'v{__version__}' in footer, url
+        assert '&copy; 2026 <a href="https://jermanoid.com"' in footer and '>JermaNoiD</a>' in footer and f'v{__version__}' in footer, url
         assert all(f'href="{link}" target="_blank" rel="noopener"' in footer for link in LINKS), url
 
 
@@ -270,5 +270,5 @@ def test_share_layout_has_the_footer_without_a_version():
     from jclipper import __version__
     path = os.path.join(os.path.dirname(__file__), '..', 'app', 'static', 'share', 'share.html')
     footer = open(path).read().split('<footer', 1)[1].split('</footer>', 1)[0]
-    assert '&copy; 2026 JermaNoiD' in footer and __version__ not in footer
+    assert '&copy; 2026 <a href="https://jermanoid.com"' in footer and '>JermaNoiD</a>' in footer and __version__ not in footer
     assert all(f'href="{link}"' in footer for link in LINKS)

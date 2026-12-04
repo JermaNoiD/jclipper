@@ -41,12 +41,19 @@
 
   .input { @apply w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/40 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100 dark:placeholder-gray-500; }
   /* Native select arrows hug the edge; draw our own chevron with a proper inset. */
-  select.input {
+  select.input, .select-btn {
     @apply appearance-none bg-no-repeat pr-10;
     background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%239ca3af' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3e%3c/svg%3e");
     background-position: right 0.75rem center;
     background-size: 1.25em 1.25em;
   }
+  /* App-styled dropdown (see JC.enhanceSelect): the button looks like the select it replaces. */
+  .select-btn { @apply inline-flex items-center text-left disabled:cursor-not-allowed disabled:opacity-50; }
+  .select-btn-text { @apply min-w-0 flex-1 truncate; }
+  .select-pop { @apply fixed z-[60] overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 text-sm text-gray-900 shadow-lg dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100; max-width: calc(100vw - 1rem); }
+  .select-item { @apply flex items-center gap-2 whitespace-nowrap pl-2.5 pr-4; }
+  .select-check { @apply w-3.5 shrink-0 text-[11px] text-blue-600 dark:text-blue-400; }
+  .select-disabled { @apply cursor-default text-gray-400 hover:bg-transparent dark:text-gray-500 dark:hover:bg-transparent; }
   .input-mono { @apply font-mono text-sm tabular-nums; }
   .search { @apply input pl-10 py-2.5; }
   .label { @apply block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1; }
@@ -64,7 +71,9 @@
   .list-row { @apply flex items-center gap-3 px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-[background-color]; }
   /* List that becomes two columns from sm up (home page): a line between rows, none under the last row. */
   .list-2col { @apply sm:grid sm:grid-cols-2; }
-  .list-2col > li { @apply border-gray-100 dark:border-gray-700/70; }
+  .list-2col > li { @apply flex border-gray-100 dark:border-gray-700/70; }
+  /* Rows are as tall as their tallest cell (e.g. a show + episode name): the link, and its hover, fill it. */
+  .list-2col > li > .list-row { @apply min-w-0 flex-1; }
   .list-2col > li + li { @apply border-t sm:border-t-0; }
   .list-2col > li { @apply sm:border-b; }
   .list-2col > li:last-child, .list-2col > li:nth-last-child(2):nth-child(odd) { @apply sm:border-b-0; }
@@ -87,10 +96,11 @@
   /* A toggle in the filter bar (Favourites), styled like the dropdowns next to it; greyed out while its pill is on. */
   .filter-toggle { @apply inline-flex cursor-pointer items-center gap-1.5 text-left hover:bg-gray-50 dark:hover:bg-gray-700; }
   .filter-toggle[aria-pressed="true"] { @apply opacity-60; }
-  .filter-year { @apply w-24; }
+  .filter-short { @apply w-24; }  /* typed year, tag search */
   .input-invalid { @apply border-red-500 ring-2 ring-red-500/40; }
   /* Type-to-find list under a filter box. */
-  .combo-list { @apply absolute left-0 top-full z-30 mt-1 max-h-72 w-max min-w-full max-w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 text-sm shadow-lg dark:border-gray-700 dark:bg-gray-800; }
+  .combo-list { @apply absolute left-0 top-full z-20 mt-1 max-h-72 w-max min-w-full max-w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 text-sm shadow-lg dark:border-gray-700 dark:bg-gray-800; }
+  .combo-list.combo-up { @apply bottom-full top-auto mb-1 mt-0; }
   .combo-item { @apply cursor-pointer truncate px-3 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-700; }
   .combo-item.combo-active { @apply bg-blue-50 text-blue-800 dark:bg-blue-900/50 dark:text-blue-100; }
   .combo-empty { @apply px-3 py-1.5 text-gray-500 dark:text-gray-400; }
