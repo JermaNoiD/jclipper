@@ -474,3 +474,39 @@ def test_shares_page_thumbnail_follows_a_new_frame(s3app):
     assert by_prefix(client)[1][prefix]['clip']['thumb_version'] == 2000
     assert fake.objects[f'{prefix}/clip.jpg']['body'] != poster  # the S3 poster was replaced too
     assert "'.jpg' + (e.clip.thumb_version ? '?v='" in client.get('/shares').get_data(as_text=True)
+
+
+def test_share_page_tracking_script(s3app):
+    from flask import render_template
+    app, fake = s3app
+    client, svc = app.test_client(), app.extensions['jclipper']
+    name = make_clip(client, svc, 'mp3')
+    post(client, f'/api/clips/{name}/share', {'expires_days': 7})
+    prefix = svc.clips.get(name).s3['prefix']
+    assert 'data-site-id' not in fake.objects[f'{prefix}/clip.html']['body'].decode()
+    assert svc.clips.get(name).s3['page_version'] == 2  # no script: existing pages are left alone
+    # A script (as pasted in Settings) goes into every share page's head, as entered...
+    snippet = '<script src="https://stats.example.com/script.js" data-site-id="7" defer></script>'
+    svc.config.share_page_head = snippet
+    render = lambda **ctx: render_template('share_page.html', **ctx)  # noqa: E731
+    with app.app_context():
+        assert svc.s3.refresh_pages(render) == 1  # ...including pages shared before it was set
+        assert svc.s3.refresh_pages(render) == 0
+    html = fake.objects[f'{prefix}/clip.html']['body'].decode()
+    assert snippet in html and html.index(snippet) < html.index('</head>')
+    # Changing it re-renders again; JClipper's own pages never carry it.
+    svc.config.share_page_head = snippet.replace('"7"', '"8"')
+    with app.app_context():
+        assert svc.s3.refresh_pages(render) == 1
+    assert 'data-site-id="8"' in fake.objects[f'{prefix}/clip.html']['body'].decode()
+    for page in ('/', '/clips', f'/clips/{name}', '/shares'):
+        assert 'stats.example.com' not in client.get(page).get_data(as_text=True), page
+    # The Settings page shows it in a text box (escaped), and checks what's saved.
+    from jclipper import settings
+    s = settings.BY_ENV['SHARE_PAGE_HEAD']
+    assert settings.validate(s, '  ' + snippet + '\n') == snippet
+    with pytest.raises(ValueError):
+        settings.validate(s, 'https://stats.example.com/script.js')
+    with pytest.raises(ValueError):
+        settings.validate(s, '<script>' + 'x' * 5000)
+    assert settings.validate(s, '') == ''

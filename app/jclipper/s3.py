@@ -195,7 +195,7 @@ class S3Uploader:
                     s3.put_object(Bucket=bucket, Key=page_key, Body=html.encode('utf-8'),
                                   ContentType='text/html; charset=utf-8', CacheControl='no-cache')
                     info['url'] = self.public_url(page_key)
-                    info['page_version'] = PAGE_VERSION
+                    info['page_version'] = self.page_version
                 else:
                     seconds = int((expires - time.time()) if expires else PRESIGN_MAX_SECONDS)
                     info['url'] = self._presigned(media_key, seconds)
@@ -247,7 +247,18 @@ class S3Uploader:
             'expires': info.get('expires'),
             'download_name': clip.name,
             'assets_url': self.public_url(ASSETS_PREFIX),
+            'page_head': self.config.share_page_head,
         }
+
+    @property
+    def page_version(self) -> int | str:
+        """What a share page was rendered with: the layout version, plus a fingerprint of the tracking script,
+        so changing the script re-renders existing pages at startup (refresh_pages)."""
+        head = self.config.share_page_head
+        if not head:
+            return PAGE_VERSION
+        import hashlib
+        return f'{PAGE_VERSION}-{hashlib.sha1(head.encode()).hexdigest()[:10]}'
 
     # ----- shared page assets (_share/) -----------------------------------------
 
@@ -284,7 +295,7 @@ class S3Uploader:
         count = 0
         for clip in self.clips.list():
             info = self.share_info(clip)
-            if not info or info.get('page_version') == PAGE_VERSION:
+            if not info or info.get('page_version') == self.page_version:
                 continue
             if info.get('expires') and info['expires'] <= time.time():
                 continue  # the sweeper removes it

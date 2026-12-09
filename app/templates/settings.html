@@ -46,7 +46,7 @@
             <div class="grid gap-x-6 gap-y-4 sm:grid-cols-2">
                 {% for s in settings if s.group == group and not s.toggle %}
                 {% set v = state['values'][s.env] %}
-                <div{% if s.kind in ('list', 'pathmap') or (s.help | length) > 90 %} class="sm:col-span-2"{% endif %}>
+                <div{% if s.kind in ('list', 'pathmap', 'html') or (s.help | length) > 90 %} class="sm:col-span-2"{% endif %}>
                     {% if s.kind == 'bool' %}
                     <label class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
                         <input type="checkbox" class="h-4 w-4" data-setting="{{ s.env }}" {% if v == 'true' %}checked{% endif %}>
@@ -65,6 +65,8 @@
                     <select id="s-{{ s.env }}" class="input" data-setting="{{ s.env }}">
                         {% for c in s.choices %}<option value="{{ c }}" {% if c == v %}selected{% endif %}>{{ c }}</option>{% endfor %}
                     </select>
+                    {% elif s.kind == 'html' %}
+                    <textarea id="s-{{ s.env }}" class="input font-mono text-xs" rows="3" data-setting="{{ s.env }}" spellcheck="false" autocomplete="off" placeholder="&lt;script src=&quot;https://analytics.example.com/script.js&quot; data-site-id=&quot;1&quot; defer&gt;&lt;/script&gt;">{{ v }}</textarea>
                     {% elif s.kind == 'int' %}
                     <input id="s-{{ s.env }}" type="number" inputmode="numeric" class="input" data-setting="{{ s.env }}" value="{{ v }}"{% if s.min is not none %} min="{{ s.min }}"{% endif %}{% if s.max is not none %} max="{{ s.max }}"{% endif %}>
                     {% else %}

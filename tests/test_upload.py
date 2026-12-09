@@ -30,9 +30,12 @@ def probe(path):
     return json.loads(out)
 
 
-def test_an_mp4_that_plays_everywhere_is_kept_as_it_is(client, svc, tmp_path):
+def test_an_upload_becomes_a_clip(client, svc, tmp_path):
     src = tmp_path / 'my_cat.mp4'
     make_video(str(src), seconds=2)
+    # Even an H.264 MP4 goes through the clip encoder: this one has its index at the end (no faststart).
+    assert subprocess.run(['ffprobe', '-v', 'trace', str(src)], capture_output=True, text=True).stderr.index("type:'moov'") > \
+        subprocess.run(['ffprobe', '-v', 'trace', str(src)], capture_output=True, text=True).stderr.index("type:'mdat'")
     r = upload(client, src, title='  My   cat ', tags='Pets, funny', favorite='1', description='He  meows.')
     assert r.status_code == 201, r.get_json()
     job = r.get_json()
@@ -43,8 +46,9 @@ def test_an_mp4_that_plays_everywhere_is_kept_as_it_is(client, svc, tmp_path):
     assert clip.name == 'My_cat.mp4' and clip.is_upload and clip.format == 'mp4'
     assert clip.tags == ('pets', 'funny') and clip.favorite and clip.lines == 'He meows.'
     assert clip.media_id == '' and 1.9 < clip.duration < 2.2 and clip.resolution == '320x180'
-    assert open(clip.path, 'rb').read() == src.read_bytes()  # untouched
-    assert svc.clips.read_meta(clip.name)['uploaded'] == {'filename': 'my_cat.mp4', 'converted': False}
+    trace = subprocess.run(['ffprobe', '-v', 'trace', clip.path], capture_output=True, text=True).stderr
+    assert trace.index("type:'moov'") < trace.index("type:'mdat'")  # the index first, like every clip
+    assert svc.clips.read_meta(clip.name)['uploaded'] == {'filename': 'my_cat.mp4', 'converted': True}
     # Listed and shown like any clip, as an upload.
     assert 'Uploaded' in client.get('/clips').get_data(as_text=True)
     page = client.get(f'/clips/{clip.name}').get_data(as_text=True)
@@ -117,6 +121,8 @@ def test_upload_and_share(s3app, tmp_path):  # noqa: F811
     clip = svc.clips.get(job['clip'])
     info = svc.s3.share_info(clip)
     assert info and 29.9 < (info['expires'] - clip.created) / 86400 < 30.1
+    page = fake.objects[f"{info['prefix']}/clip.html"]['body'].decode()
+    assert 'og:video' in page and '→' not in page  # no 00:00:00 → range for uploads
     assert f"{info['prefix']}/clip.mp4" in fake.objects and f"{info['prefix']}/clip.html" in fake.objects
     # The dialog's follow-up call returns the same link and keeps the expiry.
     r = client.post(f'/api/clips/{clip.name}/link', data='{}', content_type='application/json').get_json()

@@ -25,7 +25,7 @@ class Setting:
     group: str
     label: str
     help: str
-    kind: str       # text | int | bool | choice | list | pathmap | secret
+    kind: str       # text | int | bool | choice | list | pathmap | secret | html
     default: str
     restart: bool = False  # only takes effect after a restart (read when services are built)
     toggle: bool = False   # the group's on/off switch: its other fields fold away when off
@@ -81,6 +81,10 @@ SETTINGS: tuple[Setting, ...] = (
             'choice', 'presigned', restart=True, choices=('basic', 'presigned')),
     Setting('S3_PUBLIC_URL', 's3_public_url', 'S3 sharing', 'Public URL',
             'Base URL for links if it differs from endpoint/bucket. Usually blank.', 'text', '', restart=True),
+    Setting('SHARE_PAGE_HEAD', 'share_page_head', 'S3 sharing', 'Share page tracking script',
+            'HTML added to the <head> of every share page, e.g. the tracking script from your analytics '
+            '(Rybbit, Umami, Plausible…), to see how often links are opened. Basic links only. On restart, '
+            'existing share pages are updated too.', 'html', '', restart=True),
 
     Setting('BAZARR_ENABLED', 'bazarr_on', 'Bazarr', 'Bazarr',
             'Find, fetch and sync subtitles through Bazarr.', 'bool', 'false', restart=True, toggle=True),
@@ -94,6 +98,7 @@ SETTINGS: tuple[Setting, ...] = (
             'pathmap', ''),
 )
 BY_ENV = {s.env: s for s in SETTINGS}
+MAX_HTML_CHARS = 4000
 TOGGLE_NEEDS = {'S3_ENABLED': ('S3_ENDPOINT', 'S3_REGION', 'S3_BUCKET', 'S3_KEY', 'S3_SECRET'),
                 'BAZARR_ENABLED': ('BAZARR_URL', 'BAZARR_API_KEY')}
 
@@ -194,6 +199,12 @@ def validate(setting: Setting, raw) -> str:
     if setting.kind == 'list':
         return ','.join(p.strip().lstrip('.') if setting.env == 'VIDEO_EXTENSIONS' else p.strip()
                         for p in raw.split(',') if p.strip())
+    if setting.kind == 'html':
+        if len(raw) > MAX_HTML_CHARS:
+            raise ValueError(f'{setting.label}: keep it under {MAX_HTML_CHARS} characters.')
+        if raw and '<' not in raw:
+            raise ValueError(f'{setting.label}: paste the HTML snippet itself (e.g. <script src="…"></script>).')
+        return raw
     if setting.kind == 'pathmap':
         items = [p.strip() for p in raw.split(',') if p.strip()]
         for item in items:

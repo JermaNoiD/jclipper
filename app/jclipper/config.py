@@ -63,6 +63,7 @@ class Config:
     s3_secret: str = ''
     s3_link_format: str = 'presigned'
     s3_public_url: str = ''
+    share_page_head: str = ''  # HTML for every share page's <head> (e.g. an analytics script); never in app pages
     share_expiry_days: float = 7
 
     bazarr_on: bool = True  # the Bazarr switch on the Settings page
@@ -124,6 +125,7 @@ class Config:
             s3_secret=get('S3_SECRET', ''),
             s3_link_format=get('S3_LINK_FORMAT', 'presigned').strip().lower() or 'presigned',
             s3_public_url=get('S3_PUBLIC_URL', '').strip(),
+            share_page_head=get('SHARE_PAGE_HEAD', '').strip(),
             share_expiry_days=max(0, _int(get('SHARE_EXPIRY_DAYS'), 7)),
             bazarr_on=_bool(get('BAZARR_ENABLED'), True),
             bazarr_url=get('BAZARR_URL', '').strip().rstrip('/'),

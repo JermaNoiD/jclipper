@@ -137,7 +137,7 @@ The preview shows exactly what will be burned in, and your choices are remembere
 - **Favourites and tags:** star clips with ☆ and tag them.
 - **Upload:** add your own video, GIF or sound from your computer or phone. Give it a name, tags and an optional quote or description (searchable). With S3 on, you can make a share link with its expiry in the same step.
   - Uploads become clips like any other: favourites, tags, thumbnails, share links, the reaction board. They get the **Upload** source tag.
-  - H.264 MP4s, GIFs, MP3s and WAVs are kept as they are. Anything browsers can't play everywhere (an iPhone's HEVC `.mov`, `.webm`, `.mkv`, `.m4a`…) goes through the clip encoder, becoming an MP4 or MP3 with location data removed. Progress shows on the Clips page.
+  - Videos go through the same encoder as clips you make, so every upload plays everywhere and gets rich link previews. That covers MP4s, an iPhone's HEVC `.mov`, `.webm`, `.mkv`… They come out as H.264 MP4, the right way up, with location data removed. GIFs, MP3s and WAVs are kept as they are; other sound (`.m4a`, `.flac`…) becomes MP3. Progress shows on the Clips page.
   - Uploads can be up to 2 GB, and no longer than the longest-clip setting.
 
 ![The Clips page](https://raw.githubusercontent.com/JermaNoiD/jclipper/main/docs/screenshots/clips.jpg)
@@ -236,6 +236,8 @@ Each share lives in its own folder in the bucket:
 
 The page also shows the bucket's size, any deletions waiting to be retried, and the shared page files, with a **Resync** button.
 
+**How often are links opened?** The bucket can't tell JClipper. AWS S3 never reports reads, and RustFS accepts read-event rules but doesn't send them. Instead, paste your analytics service's tracking snippet (Rybbit, Umami, Plausible, Matomo…) into **Settings → S3 sharing → Share page tracking script**. It goes into every share page, and existing pages are updated on the next restart. Each share shows up in your analytics as its own page (`/<bucket>/<clip>/clip.html`). Only people opening the link are counted; link-preview bots don't run scripts. Add your bucket's host name as an allowed domain in the analytics service. This only works with basic links: presigned links share the file without a page.
+
 All share pages use the same style files in `<bucket>/_share/`. JClipper keeps them in sync with `app/static/share/`, so editing those and redeploying restyles every link at once.
 
 ## Settings
@@ -270,6 +272,7 @@ All share pages use the same style files in `<bucket>/_share/`. JClipper keeps t
 | Skip folders named | `EXCLUDED_FOLDERS` | | e.g. `@eaDir` on Synology |
 | Logging | `FFMPEG_LOG_ENABLED`, `STARTUP_SCAN_LOG_ENABLED` | off | |
 | S3 sharing | `S3_ENABLED`, `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_KEY`, `S3_SECRET`, `S3_PUBLIC_URL` | | Restart needed |
+| Share page tracking script | `SHARE_PAGE_HEAD` | | HTML added to every share page's `<head>`, e.g. an analytics script. Restart needed; existing pages are updated |
 | Link format | `S3_LINK_FORMAT` | `presigned` | `presigned` works with a private bucket but shares only the file, for at most 7 days; `basic` needs a public bucket and gives the rich share pages |
 | Bazarr | `BAZARR_ENABLED`, `BAZARR_URL`, `BAZARR_API_KEY`, `BAZARR_PROVIDER`, `BAZARR_PATH_MAP` | | The switch and URL need a restart. `BAZARR_PATH_MAP` translates paths when Bazarr mounts the library differently |
 

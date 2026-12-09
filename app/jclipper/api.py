@@ -598,16 +598,15 @@ def clip_thumbnail(name):
 
 
 def upload_plan(ext: str, info: ff.MediaInfo) -> tuple[str, bool]:
-    """(format to store, whether it has to be converted) for an uploaded file. Files browsers and chat apps
-    play everywhere are kept as they are; anything else becomes an H.264 MP4 (video) or an MP3 (audio only)."""
+    """(format to store, whether it has to be converted) for an uploaded file. Every video goes through the clip
+    encoder, like a clip made from the library: even an H.264 MP4 can have its index at the end (no link
+    previews, slow start), a huge bitrate, or a GPS tag. GIFs, MP3s and WAVs are kept; other sound becomes MP3."""
     if ext in PICTURE_EXTS:
         raise ApiError('Pictures can\'t be uploaded as clips (GIFs can).')
     if info.has_video:
         if info.video_codec == 'gif':
             return 'gif', False
-        plays_everywhere = (ext in ('mp4', 'm4v') and info.video_codec == 'h264' and len(info.audio) <= 1
-                            and all(a.codec in ('aac', 'mp3') for a in info.audio))
-        return 'mp4', not plays_everywhere
+        return 'mp4', True
     if info.audio:
         if ext == 'mp3' and info.audio[0].codec == 'mp3':
             return 'mp3', False

@@ -4,7 +4,7 @@
     and a plain media element. The look and the buttons come from the shared files in
     <bucket>/_share/ (share.css, share.html, share.js); without them the page just shows the clip. -#}
 {%- set desc_bits = [] -%}
-{%- if clip.start is not none %}{% set _ = desc_bits.append(clip.start | short_ts ~ ' → ' ~ clip.end | short_ts) %}{% endif -%}
+{%- if clip.start is not none and not clip.is_upload %}{% set _ = desc_bits.append(clip.start | short_ts ~ ' → ' ~ clip.end | short_ts) %}{% endif -%}
 {%- if clip.duration %}{% set _ = desc_bits.append(clip.duration | duration) %}{% endif -%}
 {%- set _ = desc_bits.append(clip.format | upper) -%}
 {%- set description = desc_bits | join(' · ') -%}
@@ -78,6 +78,10 @@
   body.jc-fallback audio { width: 90%; max-width: 32rem; margin: 1rem; }
 </style>
 <link rel="stylesheet" href="{{ assets_url }}/share.css">
+{% if page_head %}
+{# Settings > S3 sharing > Share page tracking script (e.g. analytics), as entered. #}
+{{ page_head | safe }}
+{% endif %}
 </head>
 <body class="jc-fallback">
 <div id="jc-media">
@@ -97,7 +101,7 @@
     'downloadName': download_name,
     'kind': 'audio' if clip.is_audio else 'gif' if clip.is_gif else 'video',
     'format': clip.format,
-    'range': (clip.start | short_ts) ~ ' → ' ~ (clip.end | short_ts) if clip.start is not none else '',
+    'range': (clip.start | short_ts) ~ ' → ' ~ (clip.end | short_ts) if clip.start is not none and not clip.is_upload else '',
     'duration': clip.duration | duration if clip.duration else '',
     'resolution': clip.resolution if (clip.resolution and not clip.is_audio) else '',
     'size': clip.size | filesize,
