@@ -52,6 +52,13 @@
             {% for f in formats %}<option value="{{ f }}" data-label="{{ f | upper }}">{{ f | upper }} ({{ clips | selectattr('format', 'equalto', f) | list | length }})</option>{% endfor %}
         </select>
         {% endif %}
+        {% set sources = clips | map(attribute='source') | unique | list %}
+        {% if sources | length > 1 %}
+        <select class="input filter-add" data-add="source" data-icon="fas fa-shapes" aria-label="Filter by where clips came from">
+            <option value="">+ Source</option>
+            {% for key, (label, icon) in clip_sources.items() if key in sources %}<option value="{{ key }}" data-label="{{ label }}">{{ label }} ({{ clips | selectattr('source', 'equalto', key) | list | length }})</option>{% endfor %}
+        </select>
+        {% endif %}
         <button type="button" class="input filter-add filter-toggle" data-add-fav aria-pressed="false"><i class="fas fa-star text-amber-500"></i>Favourites</button>
         {% if caller %}{{ caller() }}{% endif %}
     </div>
@@ -84,6 +91,15 @@
 
 {% macro fav_button(clip, extra='') -%}
 <button type="button" class="fav-btn {{ extra }}" data-clip-action="favorite" aria-pressed="{{ 'true' if clip.favorite else 'false' }}" title="{{ 'Remove from favourites' if clip.favorite else 'Add to favourites' }}"><i class="{{ 'fas' if clip.favorite else 'far' }} fa-star"></i><span class="sr-only">Favourite</span></button>
+{%- endmacro %}
+
+{% macro source_tag(clip, link=True) -%}
+{# Where the clip came from: a tag every clip has. On lists it adds a Source filter; on a clip page it opens that list. #}
+{%- if link -%}
+<button type="button" class="tag tag-source" data-source-link="{{ clip.source }}" title="Show {{ clip.source_label }} clips"><i class="fas {{ clip.source_icon }} text-[10px]" aria-hidden="true"></i>{{ clip.source_label }}</button>
+{%- else -%}
+<a href="{{ url_for('views.clips', source=clip.source) }}" class="tag tag-source" title="All {{ clip.source_label }} clips"><i class="fas {{ clip.source_icon }} text-[10px]" aria-hidden="true"></i>{{ clip.source_label }}</a>
+{%- endif -%}
 {%- endmacro %}
 
 {% macro share_badge(clip) -%}

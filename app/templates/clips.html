@@ -10,9 +10,12 @@
             <h1 class="page-title">Clips</h1>
             <p class="page-subtitle"><span id="clip-count"></span>{% if clips %} · {{ clips | sum(attribute='size') | filesize }}{% endif %}</p>
         </div>
-        {% if clips %}
-        <button type="button" id="clear-all" class="btn btn-ghost text-red-600 dark:text-red-400"><i class="fas fa-trash"></i> Delete all</button>
-        {% endif %}
+        <div class="flex flex-wrap items-center gap-2">
+            <button type="button" id="upload-open" class="btn btn-secondary" title="Add a video, GIF or sound from this device"><i class="fas fa-upload"></i> Upload</button>
+            {% if clips %}
+            <button type="button" id="clear-all" class="btn btn-ghost text-red-600 dark:text-red-400"><i class="fas fa-trash"></i> Delete all</button>
+            {% endif %}
+        </div>
     </div>
 
     {% if clips %}
@@ -61,7 +64,66 @@
         {% endfor %}
     </div>
     {% if clips %}<div id="clip-empty" class="card mt-4 hidden">{{ empty_state('fa-magnifying-glass', 'No clips match') }}</div>{% endif %}
-    <div id="clips-none" class="card{% if clips or jobs %} hidden{% endif %}">{{ empty_state('fa-scissors', 'No clips yet', 'Clips you create show up here.') }}</div>
+    <div id="clips-none" class="card{% if clips or jobs %} hidden{% endif %}">{{ empty_state('fa-scissors', 'No clips yet', 'Clips you create or upload show up here.') }}</div>
+    {# Upload: the file becomes a clip like any other (converted by the clip encoder when browsers can't play it),
+       with its progress on the page's job cards and its link from the usual share step. #}
+    <dialog id="upload-dialog" class="w-full max-w-md rounded-xl border border-gray-200 bg-white p-0 text-gray-900 shadow-xl dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100">
+        <form id="upload-form" class="space-y-4 p-5" novalidate>
+            <div>
+                <h2 class="text-lg font-semibold">Upload a clip</h2>
+                <p class="hint">A video, GIF or sound from this device. Videos browsers can't play (like an iPhone's HEVC) are converted to MP4, and location data is removed.</p>
+            </div>
+            <div data-fields class="space-y-4">
+                <label class="block"><span class="label">File</span>
+                    <input type="file" name="file" accept="video/*,audio/*,image/gif,.mkv,.webm,.m4a,.flac,.ogg,.opus" class="input py-1.5 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-gray-100 file:px-3 file:py-1 file:text-sm dark:file:bg-gray-700 dark:file:text-gray-100" required>
+                </label>
+                <label class="block"><span class="label">Name</span>
+                    <input name="title" class="input" maxlength="120" placeholder="What it's called on the Clips page" autocomplete="off">
+                </label>
+                <label class="block"><span class="label">Tags</span>
+                    <input name="tags" class="input" placeholder="reactions, coffee" list="upload-tags" autocomplete="off">
+                    <datalist id="upload-tags">{% for t, n in tags %}<option value="{{ t }}">{% endfor %}</datalist>
+                </label>
+                <label class="block"><span class="label">Quote or description <span class="font-normal text-gray-400">(optional, searchable)</span></span>
+                    <textarea name="description" rows="2" class="input" maxlength="600"></textarea>
+                </label>
+                <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+                    <label class="flex items-center gap-2"><input type="checkbox" name="favorite" value="1"> Favourite</label>
+                    {% if s3_enabled %}
+                    <label class="flex items-center gap-2"><input type="checkbox" name="share" value="1" data-share-toggle> Make a share link</label>
+                    <label class="flex items-center gap-2" data-expiry hidden>
+                        <span class="text-gray-500 dark:text-gray-400">Expires</span>
+                        <select name="expires_days" class="input w-auto py-1.5 text-sm">
+                            {% for d, l in [(1, 'In 1 day'), (7, 'In 7 days'), (30, 'In 30 days'), (90, 'In 90 days'), (365, 'In 1 year'), (0, 'Never')] %}
+                            <option value="{{ d }}" {% if d == share_expiry_days %}selected{% endif %}>{{ l }}</option>
+                            {% endfor %}
+                        </select>
+                    </label>
+                    {% else %}
+                    <span class="hint"><i class="fas fa-link-slash mr-1"></i>Share links are off. Turn on <a href="{{ url_for('views.settings_page') }}" class="underline">S3 sharing in Settings</a> to make one.</span>
+                    {% endif %}
+                </div>
+            </div>
+            <div data-busy hidden>
+                <div class="progress h-2"><div class="progress-bar" style="width:0%" data-bar></div></div>
+                <p class="hint mt-2" data-status aria-live="polite"></p>
+            </div>
+            <div data-done hidden class="space-y-3">
+                <p class="font-medium text-green-700 dark:text-green-400"><i class="fas fa-circle-check mr-1.5"></i><span data-done-text>Added to your clips.</span></p>
+                <div class="flex gap-2" data-link-row hidden>
+                    <input class="input min-w-0 flex-1 font-mono text-xs" readonly data-link aria-label="Share link">
+                    <button type="button" class="btn btn-secondary shrink-0" data-copy><i class="fas fa-copy"></i> Copy</button>
+                </div>
+                <p class="hint" data-link-note></p>
+            </div>
+            <p class="text-sm text-red-600 dark:text-red-400" data-error hidden></p>
+            <div class="flex justify-end gap-2">
+                <button type="button" class="btn btn-secondary" data-close>Cancel</button>
+                <a class="btn btn-secondary" data-open hidden><i class="fas fa-film"></i> Open clip</a>
+                <button type="submit" class="btn btn-primary" data-submit><i class="fas fa-upload"></i> Upload</button>
+            </div>
+        </form>
+    </dialog>
     {% if condensed %}
     <template id="job-card">
         {# A clip being made, as a tile: opens where it was made; progress along the bottom edge. #}
@@ -130,12 +192,15 @@
         fmt.textContent = job.format;
         badges.appendChild(fmt);
         if (job.kind === 'supercut') card.querySelector('[data-icon]').className = 'fas fa-layer-group text-3xl text-gray-400 dark:text-gray-600';
+        if (job.kind === 'upload') card.querySelector('[data-icon]').className = 'fas fa-upload text-3xl text-gray-400 dark:text-gray-600';
         const status = card.querySelector('[data-status]');
         const bar = card.querySelector('[data-bar]');
         const running = job.state === 'running' || job.state === 'queued';
-        const link = card.querySelector('[data-job-link]');
-        if (job.source_url) link.href = job.source_url; else link.remove();
-        link.setAttribute('aria-label', 'Open ' + job.title);
+        const link = card.querySelector('[data-job-link]');  // gone once removed (uploads have nowhere to go back to)
+        if (link && job.source_url) {
+            link.href = job.source_url;
+            link.setAttribute('aria-label', 'Open ' + job.title);
+        } else if (link) link.remove();
         // Until ffmpeg reports progress (it may still be seeking to the start), show motion, not a stuck 0%.
         const starting = job.state === 'queued' || (job.state === 'running' && job.progress < 1);
         card.querySelector('[data-progress]').classList.toggle('progress-indeterminate', starting);
@@ -147,7 +212,10 @@
             status.textContent = 'Waiting for another clip to finish…';
         } else if (job.state === 'running') {
             bar.style.width = starting ? '' : job.progress + '%';
-            if (starting) {
+            if (job.kind === 'upload') {
+                status.textContent = starting ? 'Converting…' : 'Converting · ' + Math.round(job.progress) + '%' +
+                    (job.eta != null ? ' · ' + JC.formatDuration(job.eta) + ' left' : '');
+            } else if (starting) {
                 const waited = job.started ? Date.now() / 1000 - job.started : 0;
                 status.textContent = 'Finding the start in the video…' + (waited > 20 ? ' (slow for this file)' : '');
             } else status.textContent = (job.kind === 'supercut' ? 'Making the supercut · ' : 'Encoding · ') + Math.round(job.progress) + '%' +
@@ -215,6 +283,142 @@
         setTimeout(pollJobs, delay);
     }
     if (grid) setTimeout(pollJobs, 1000);
+
+    // ----- upload: send the file, then follow its job like any clip being made -----
+    const upDialog = document.getElementById('upload-dialog');
+    const upForm = document.getElementById('upload-form');
+    const up = (sel) => upForm.querySelector(sel);
+    let upXhr = null;
+    let upJob = null;
+    let titleAuto = true;
+    function upState(state, text) {  // 'form' | 'busy' | 'done'
+        up('[data-fields]').hidden = state !== 'form';
+        up('[data-busy]').hidden = state !== 'busy';
+        up('[data-done]').hidden = state !== 'done';
+        up('[data-submit]').hidden = state !== 'form';
+        up('[data-open]').hidden = state !== 'done';
+        up('[data-close]').textContent = state === 'done' ? 'Close' : state === 'busy' && upJob ? 'Hide' : 'Cancel';
+        if (text != null) up('[data-status]').textContent = text;
+    }
+    function upError(msg) {
+        const el = up('[data-error]');
+        el.textContent = msg || '';
+        el.hidden = !msg;
+    }
+    document.getElementById('upload-open').addEventListener('click', () => {
+        if (!upXhr && !upJob) {
+            upForm.reset();
+            titleAuto = true;
+            upError('');
+            upState('form');
+            const exp = up('[data-expiry]');
+            if (exp) exp.hidden = true;
+        }
+        upDialog.showModal();
+    });
+    up('[data-close]').addEventListener('click', () => {
+        if (upXhr) upXhr.abort();  // still sending: stop; once it's a job it carries on (its card stays)
+        upDialog.close();
+    });
+    up('input[name=title]').addEventListener('input', () => { titleAuto = false; });
+    up('input[name=file]').addEventListener('change', (e) => {
+        const f = e.target.files[0];
+        upError('');
+        if (f && titleAuto) up('input[name=title]').value = f.name.replace(/\.[^.]+$/, '').replace(/[_.]+/g, ' ').trim();
+    });
+    const shareToggle = up('[data-share-toggle]');
+    if (shareToggle) shareToggle.addEventListener('change', () => { up('[data-expiry]').hidden = !shareToggle.checked; });
+    up('[data-copy]').addEventListener('click', async () => {
+        const input = up('[data-link]');
+        let ok = await JC.copyText(input.value);
+        if (!ok) {  // JC.copyText's fallback works outside the dialog, which is inert while it's open
+            input.select();
+            try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
+        }
+        JC.toast(ok === false ? 'Could not copy; select the link instead.' : 'Link copied', ok === false ? 'error' : 'success');
+    });
+    upForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const file = up('input[name=file]').files[0];
+        if (!file) { upError('Choose a file first.'); return; }
+        upError('');
+        const data = new FormData(upForm);
+        const sharing = data.get('share') === '1';
+        const mb = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0);
+        upState('busy', 'Uploading…');
+        up('[data-bar]').style.width = '0%';
+        const xhr = upXhr = new XMLHttpRequest();
+        xhr.open('POST', '/api/clips/upload');
+        xhr.setRequestHeader('X-JClipper-Upload', '1');
+        xhr.setRequestHeader('Accept', 'application/json');
+        xhr.upload.onprogress = (ev) => {
+            if (!ev.lengthComputable) return;
+            up('[data-bar]').style.width = (100 * ev.loaded / ev.total) + '%';
+            up('[data-status]').textContent = 'Uploading · ' + mb(ev.loaded) + ' of ' + mb(ev.total) + ' MB';
+        };
+        xhr.upload.onload = () => { up('[data-status]').textContent = 'Checking the file…'; };
+        xhr.onerror = () => { upXhr = null; upState('form'); upError('Network error: the upload didn\'t reach the server.'); };
+        xhr.onabort = () => { upXhr = null; upState('form'); };
+        xhr.onload = () => {
+            upXhr = null;
+            let body = null;
+            try { body = JSON.parse(xhr.responseText); } catch (err) { /* not JSON (e.g. a proxy's size limit) */ }
+            if (xhr.status !== 201) {
+                upState('form');
+                upError((body && body.error) || (xhr.status === 413 ? 'That file is too big for the server.' : 'Upload failed (' + xhr.status + ').'));
+                return;
+            }
+            upJob = body;
+            if (!placeholders.has(body.id)) addPlaceholder(body);
+            followUpload(body.id, sharing);
+        };
+        xhr.send(data);
+    });
+    async function followUpload(id, sharing) {
+        upState('busy', 'Processing…');
+        for (;;) {
+            let job;
+            try { job = await JC.api('/api/jobs/' + id); } catch (err) { await new Promise((r) => setTimeout(r, 2000)); continue; }
+            const card = placeholders.get(id);
+            if (card) fill(card, job);
+            if (job.state === 'running' || job.state === 'queued') {
+                const converting = job.progress >= 1;
+                up('[data-bar]').style.width = converting ? job.progress + '%' : '100%';
+                up('[data-status]').textContent = job.state === 'queued' ? 'Waiting for another clip to finish…'
+                    : converting ? 'Converting · ' + Math.round(job.progress) + '%' + (job.eta != null ? ' · ' + JC.formatDuration(job.eta) + ' left' : '') : 'Processing…';
+                await new Promise((r) => setTimeout(r, 1000));
+                continue;
+            }
+            upJob = null;
+            if (card) {
+                if (job.state === 'failed') placeholders.delete(id);
+                else finish(job, card);
+            }
+            if (job.state !== 'done') {
+                upState('form');
+                upError(job.state === 'cancelled' ? 'Cancelled.' : 'Failed: ' + (job.error || 'unknown error'));
+                return;
+            }
+            up('[data-open]').href = '/clips/' + encodeURIComponent(job.clip);
+            up('[data-link-row]').hidden = true;
+            up('[data-link-note]').textContent = job.error || '';
+            up('[data-done-text]').textContent = 'Added to your clips.';
+            if (sharing && !job.error) {
+                try {  // the share made after upload; no expiry given, so it keeps the one chosen above
+                    const info = await JC.api('/api/clips/' + encodeURIComponent(job.clip) + '/link', { method: 'POST' });
+                    up('[data-link]').value = info.url;
+                    up('[data-link-row]').hidden = false;
+                    up('[data-done-text]').textContent = 'Added to your clips and shared.';
+                    up('[data-link-note]').textContent = info.expires ? 'The link expires ' + new Date(info.expires * 1000).toLocaleDateString() + '.' : 'The link never expires.';
+                } catch (err) {
+                    up('[data-link-note]').textContent = err.message;
+                }
+            }
+            upState('done');
+            if (!upDialog.open) JC.toast('Uploaded: ' + job.title, 'success');
+            return;
+        }
+    }
 
     document.addEventListener('jc:clip-deleted', () => {
         if (grid && !grid.children.length) location.reload();

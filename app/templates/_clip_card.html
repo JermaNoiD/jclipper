@@ -1,6 +1,6 @@
 {# One Clips-page card. Also served alone by /clips/<name>/card, to replace a finished job's placeholder. #}
-{% from '_macros.html' import clip_data, format_badge, share_badge, fav_button with context %}
-<article class="card group relative flex flex-col overflow-hidden" data-name="{{ (clip.title ~ ' ' ~ clip.name ~ ' ' ~ clip.format ~ ' ' ~ clip.tags | join(' ') ~ ' ' ~ clip.lines) | lower }}" data-group="{{ clip.format }}" data-format="{{ clip.format }}" data-fav="{{ '1' if clip.favorite else '0' }}" data-tags="{{ clip.tags | join('|') }}" data-title="{{ clip.title }}" data-year="{{ clip.year or '' }}" data-clip="{{ clip_data(clip) }}">
+{% from '_macros.html' import clip_data, format_badge, share_badge, fav_button, source_tag with context %}
+<article class="card group relative flex flex-col overflow-hidden" data-name="{{ (clip.title ~ ' ' ~ clip.name ~ ' ' ~ clip.format ~ ' ' ~ clip.tags | join(' ') ~ ' ' ~ clip.lines ~ ' ' ~ clip.source_label) | lower }}" data-group="{{ clip.format }}" data-format="{{ clip.format }}" data-source="{{ clip.source }}" data-fav="{{ '1' if clip.favorite else '0' }}" data-tags="{{ clip.tags | join('|') }}" data-title="{{ clip.title }}" data-year="{{ clip.year or '' }}" data-clip="{{ clip_data(clip) }}">
     {{ fav_button(clip, 'absolute right-2 top-2 z-10') }}
     <a href="{{ url_for('views.clip', name=clip.name) }}" class="relative block aspect-video bg-gray-200 dark:bg-gray-900">
         {% if clip.is_audio %}
@@ -21,9 +21,9 @@
             <p class="mt-1">“{{ clip.lines }}”</p>
         </details>
         {% endif %}
-        <div class="flex flex-wrap items-center gap-1">{{ share_badge(clip) }}{% for t in clip.tags %}<button type="button" class="tag" data-tag-link="{{ t }}">{{ t }}</button>{% endfor %}</div>
+        <div class="flex flex-wrap items-center gap-1">{{ source_tag(clip) }}{{ share_badge(clip) }}{% for t in clip.tags %}<button type="button" class="tag" data-tag-link="{{ t }}">{{ t }}</button>{% endfor %}</div>
         <p class="hint">
-            {% if clip.start is not none %}<span class="font-mono">{{ clip.start | short_ts }}</span> · {% endif %}{% if clip.resolution %}{{ clip.resolution }} · {% endif %}{{ clip.size | filesize }} · <span title="{{ clip.created | datetime }}">{{ clip.created | timeago }}</span>
+            {% if clip.is_upload %}<i class="fas fa-upload mr-0.5 text-[10px]" aria-hidden="true"></i>Uploaded · {% elif clip.start is not none %}<span class="font-mono">{{ clip.start | short_ts }}</span> · {% endif %}{% if clip.resolution %}{{ clip.resolution }} · {% endif %}{{ clip.size | filesize }} · <span title="{{ clip.created | datetime }}">{{ clip.created | timeago }}</span>
         </p>
         <div class="mt-auto flex items-center gap-1 pt-2">
             <a href="{{ url_for('views.clip_file', name=clip.name, download=1) }}" class="btn btn-ghost btn-sm" title="Download"><i class="fas fa-download"></i><span class="sr-only">Download</span></a>

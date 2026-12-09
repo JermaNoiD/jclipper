@@ -503,7 +503,7 @@
           const ok = terms.every((t) => name.includes(t)) && (!group || row.dataset.group === group) &&
             (!favOnly || row.dataset.fav === '1') && (!tag || (row.dataset.tags || '').split('|').includes(tag)) &&
             anyOf(f.title, row.dataset.title) && (!f.year || !f.year.length || f.year.some((v) => JC.yearIs(v, row.dataset.year))) && (!f.fav || row.dataset.fav === '1') &&
-            anyOf(f.format, row.dataset.format) &&
+            anyOf(f.format, row.dataset.format) && anyOf(f.source, row.dataset.source) &&
             (!f.tag || !f.tag.length || (row.dataset.tags || '').split('|').some((t) => f.tag.includes(t)));
           row.classList.toggle('hidden', !ok);
           if (ok) shown++;
@@ -695,11 +695,12 @@
       t.addEventListener('input', () => t.classList.remove('input-invalid'));
     });
     if (favBtn) favBtn.addEventListener('click', () => { state.fav = !state.fav; apply(); });
-    if (list) list.addEventListener('click', (e) => {  // tags on cards add a tag filter
-      const t = e.target.closest('[data-tag-link]');
-      if (!t || !state.tag) return;
+    if (list) list.addEventListener('click', (e) => {  // tags (and the source tag) on cards add that filter
+      const t = e.target.closest('[data-tag-link], [data-source-link]');
+      const kind = t && (t.dataset.sourceLink ? 'source' : 'tag');
+      if (!t || !state[kind]) return;
       e.preventDefault();
-      api.add('tag', t.dataset.tagLink);
+      api.add(kind, kind === 'source' ? t.dataset.sourceLink : t.dataset.tagLink);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     });
     apply();

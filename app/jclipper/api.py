@@ -1,7 +1,11 @@
 """JSON API used by the front end."""
 from __future__ import annotations
 
-from flask import Blueprint, abort, jsonify, request, url_for
+import os
+import shutil
+import uuid
+
+from flask import Blueprint, abort, current_app, jsonify, request, url_for
 
 from . import captions
 from . import media as ff
@@ -10,10 +14,15 @@ from .names import parse_timestamp
 from .s3 import S3Error
 from .bazarr import BazarrError
 from .clips import clean_tags
-from .jobs import TARGET_MARGIN, plan_for_target
+from .jobs import MAX_LINES_CHARS, TARGET_MARGIN, plan_for_target
 from .sync import SyncError
 
 bp = Blueprint('api', __name__, url_prefix='/api')
+
+UPLOAD_HEADER = 'X-JClipper-Upload'
+UPLOAD_MAX_BYTES = 2 * 1024 ** 3
+# Picture formats aren't clips (ffprobe reads them as one-frame video).
+PICTURE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'heic', 'heif', 'bmp', 'tif', 'tiff', 'avif', 'svg'}
 
 
 class ApiError(Exception):
@@ -31,6 +40,11 @@ def _api_error(e: ApiError):
 def _require_json_for_writes():
     # Cross-site forms can't send application/json without a CORS preflight, so this
     # doubles as CSRF protection for the state-changing endpoints.
+    if request.endpoint == 'api.clip_upload':
+        # A file upload can't be JSON; a custom header can't be sent cross-site without a preflight either.
+        if request.headers.get(UPLOAD_HEADER) != '1':
+            return jsonify(error=f'Expected the {UPLOAD_HEADER} header'), 415
+        return None
     if request.method in ('POST', 'DELETE', 'PUT', 'PATCH') and not request.is_json:
         return jsonify(error='Expected a JSON request body'), 415
 
@@ -389,6 +403,8 @@ def _job_json(job) -> dict:
 
 def job_source_url(job) -> str:
     """Where the job was made: the editor (which picks the job back up) or the supercut's search."""
+    if job.upload:
+        return ''  # nothing to go back to
     if job.segments:
         kind = 'tv' if job.media.kind == 'episode' else 'movies'
         return url_for('views.search', q=job.query, kind=kind) if job.query else url_for('views.search', kind=kind)
@@ -579,6 +595,86 @@ def clip_thumbnail(name):
             warning = f'Thumbnail saved, but the share link\'s preview image could not be updated: {e}'
     return jsonify(name=c.name, at=c.thumb_at, thumb_url=url_for('views.clip_thumb', name=c.name, v=c.thumb_version),
                    warning=warning)
+
+
+def upload_plan(ext: str, info: ff.MediaInfo) -> tuple[str, bool]:
+    """(format to store, whether it has to be converted) for an uploaded file. Files browsers and chat apps
+    play everywhere are kept as they are; anything else becomes an H.264 MP4 (video) or an MP3 (audio only)."""
+    if ext in PICTURE_EXTS:
+        raise ApiError('Pictures can\'t be uploaded as clips (GIFs can).')
+    if info.has_video:
+        if info.video_codec == 'gif':
+            return 'gif', False
+        plays_everywhere = (ext in ('mp4', 'm4v') and info.video_codec == 'h264' and len(info.audio) <= 1
+                            and all(a.codec in ('aac', 'mp3') for a in info.audio))
+        return 'mp4', not plays_everywhere
+    if info.audio:
+        if ext == 'mp3' and info.audio[0].codec == 'mp3':
+            return 'mp3', False
+        if ext == 'wav' and info.audio[0].codec.startswith('pcm'):
+            return 'wav', False
+        return 'mp3', True
+    raise ApiError('That file has no video or sound JClipper can read.')
+
+
+@bp.post('/clips/upload')
+def clip_upload():
+    """Add a clip from a file (multipart: file, title, tags, description, favorite, share, expires_days).
+    It's stored like a made clip; files browsers can't play are converted first (a job, shown on the Clips
+    page). With share=1 it's shared once stored."""
+    svc = services()
+    if (request.content_length or 0) > UPLOAD_MAX_BYTES:
+        raise ApiError(f'That file is too big (the limit is {UPLOAD_MAX_BYTES // 1024 ** 3} GB).', 413)
+    f = request.files.get('file')
+    if not f or not f.filename:
+        raise ApiError('Choose a file to upload.')
+    form = request.form
+    original = os.path.basename(f.filename.replace('\\', '/'))
+    stem, _, ext = original.rpartition('.')
+    ext = ext.lower() if stem else ''
+    title = ' '.join((form.get('title') or '').split())[:120]
+    if not title:
+        title = ' '.join((stem or original).replace('_', ' ').replace('.', ' ').split())[:120] or 'Upload'
+    expires = None
+    share = form.get('share') == '1'
+    if share:
+        if not svc.config.s3_enabled:
+            raise ApiError('Share links are off (S3 sharing in Settings).')
+        try:
+            expires = svc.s3.expiry_from_days(form.get('expires_days', svc.config.share_expiry_days))
+        except S3Error as e:
+            raise ApiError(str(e)) from e
+    folder = os.path.join(svc.config.temp_dir, f'upload-{uuid.uuid4().hex}')
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, 'source' + (f'.{ext}' if ext.isalnum() else ''))
+    try:
+        f.save(path)
+        try:
+            info = ff.probe(path)
+        except ff.FFmpegError as e:
+            raise ApiError('That file isn\'t a video, GIF or audio file JClipper can read.') from e
+        fmt, convert = upload_plan(ext, info)
+        if convert and not info.duration:
+            raise ApiError('JClipper can\'t tell how long that file is, so it can\'t convert it.')
+        if info.duration and info.duration > svc.config.max_clip_seconds:
+            raise ApiError(f'That file is {info.duration / 60:.1f} minutes long; clips can be at most '
+                           f'{svc.config.max_clip_seconds // 60} minutes (Longest clip, in Settings).')
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    after = None
+    if share:
+        app = current_app._get_current_object()
+
+        def after(clip):
+            with app.app_context():
+                svc.s3.share(clip, expires)
+    job = svc.jobs.submit_upload({
+        'path': path, 'filename': original, 'info': info, 'convert': convert, 'title': title,
+        'tags': clean_tags(form.get('tags') or ''), 'favorite': form.get('favorite') == '1',
+        'lines': ' '.join((form.get('description') or '').split())[:MAX_LINES_CHARS], 'after': after,
+    }, fmt)
+    return jsonify(_job_json(job)), 201
 
 
 @bp.get('/clips/tags')

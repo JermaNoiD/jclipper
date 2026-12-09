@@ -3,6 +3,8 @@
 @tailwind utilities;
 
 @layer base {
+  /* The hidden attribute always hides, even on elements with a display class (.flex, .btn…). */
+  [hidden] { display: none !important; }
   html { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
   /* No double-tap zoom on iPhone (rapid taps on nudge buttons zoomed the page); pinch zoom still works. */
   body, a, button, input, select, textarea, label, summary, [role="button"] { touch-action: manipulation; }
@@ -156,6 +158,8 @@
   .fav-btn[aria-pressed="true"] { @apply text-amber-400; }
   .fav-btn.fav-plain { @apply bg-transparent text-gray-400 backdrop-blur-none hover:bg-gray-100 dark:hover:bg-gray-700; }
   .fav-btn.fav-plain[aria-pressed="true"] { @apply text-amber-500; }
+  /* A clip's source (Movie / TV / Upload / Supercut): a tag set by JClipper, not removable. */
+  .tag-source { @apply gap-1 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/60 dark:text-blue-300 dark:hover:bg-blue-900/60; }
   .tag { @apply inline-flex items-center rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600; }
 
   /* Reaction board tiles */

@@ -15,7 +15,7 @@ import srt
 from . import media as ff
 from .captions import build_ass, needs_ass
 from .library import Media, clean_cue_text, read_text
-from .names import build_clip_basename
+from .names import build_clip_basename, slug
 
 log = logging.getLogger('jclipper.jobs')
 
@@ -47,6 +47,8 @@ class Job:
     query: str = ''  # the search that picked the lines (to link back to it)
     stem: str = ''
     sc_opts: object = None
+    # Uploads only: {'path', 'filename', 'info', 'convert', 'title', 'tags', 'favorite', 'lines', 'after'}
+    upload: dict | None = None
 
     @property
     def duration(self) -> float:
@@ -62,13 +64,13 @@ class Job:
     @property
     def label(self) -> str:
         """What the job makes, for lists: the supercut title or the source's title."""
-        return self.title or self.media.title
+        return self.title or (self.media.title if self.media else '')
 
     def to_dict(self) -> dict:
         return {
             'id': self.id,
             'title': self.label,
-            'kind': 'supercut' if self.segments else 'clip',
+            'kind': 'upload' if self.upload else 'supercut' if self.segments else 'clip',
             'format': self.opts.format,
             'length': round(self.duration, 2),
             'created': self.created,
@@ -81,7 +83,7 @@ class Job:
             'clip': self.clip_name or None,
             'log': self.log if self.state == FAILED else '',
             # What it was made with, so the editor can show it again (clips only).
-            'settings': None if self.segments else {
+            'settings': None if (self.segments or self.upload) else {
                 k: getattr(self.opts, k) for k in ('format', 'scale', 'audio_index', 'crf', 'preset', 'silent',
                                                    'burn_subs', 'sub_offset', 'sub_style', 'sub_position',
                                                    'top_text', 'bottom_text', 'target_mb')},
@@ -171,6 +173,22 @@ class JobManager:
         log.info('Job %s queued: supercut of %d lines (%.1fs) %s', job.id[:8], len(segments), total, title)
         return job
 
+    def submit_upload(self, upload: dict, fmt: str) -> Job:
+        """An uploaded file becoming a clip. It's a source like a library video: files that need converting go
+        through the same encode as any clip of the whole file (`_encode`); the rest are kept as they are."""
+        info = upload['info']
+        source = Media(id='', kind='upload', path=upload['path'], srt=None, title=upload['title'],
+                       clip_title=upload['title'])
+        job = Job(id=uuid.uuid4().hex, media=source, start=0.0, end=info.duration or 0.0,
+                  opts=ff.ClipOptions(format=fmt), upload=upload)
+        with self._lock:
+            self._prune()
+            self._jobs[job.id] = job
+        threading.Thread(target=self._run, args=(job,), name=f'job-{job.id[:8]}', daemon=True).start()
+        log.info('Job %s queued: upload %s -> %s%s', job.id[:8], upload['filename'], fmt,
+                 ' (converting)' if upload['convert'] else '')
+        return job
+
     def cancel(self, job_id: str) -> Job | None:
         job = self.get(job_id)
         if not job or job.state in FINISHED:
@@ -199,7 +217,13 @@ class JobManager:
             work_dir = os.path.join(self.config.temp_dir, job.id)
             os.makedirs(work_dir, exist_ok=True)
             try:
-                (self._encode_supercut if job.segments else self._encode)(job, work_dir)
+                if job.segments:
+                    run = self._encode_supercut
+                elif job.upload and not job.upload['convert']:
+                    run = self._keep_upload
+                else:
+                    run = self._encode
+                run(job, work_dir)
                 job.state = DONE
                 log.info('Job %s done -> %s (%.1fs)', job.id[:8], job.clip_name, time.time() - job.started)
             except ff.Cancelled:
@@ -216,6 +240,8 @@ class JobManager:
                 job.finished = time.time()
                 job._proc = None
                 shutil.rmtree(work_dir, ignore_errors=True)
+                if job.upload:  # the uploaded file's own temp folder
+                    shutil.rmtree(os.path.dirname(job.upload['path']), ignore_errors=True)
 
     def _encode(self, job: Job, work_dir: str) -> None:
         media, opts = job.media, job.opts
@@ -285,11 +311,14 @@ class JobManager:
             log.info('Job %s: %.1f MB is over the %d MB target, re-encoding smaller', job.id[:8], size / 1e6, opts.target_mb)
             opts = shrink_for_target(opts, info, job.duration, target, size, self.config.gif_fps)
             job.progress = 0.0
-        stem = build_clip_basename(media.clip_title, job.start, job.end, width, height, flags)
         if opts.format == 'mp4' and not opts.silent and info.audio:
             out_info = ff.probe(tmp_out)
             if not out_info.audio:
                 raise ff.FFmpegError('Encoded clip is missing its audio track.', job.log)
+        if job.upload:
+            self._save_upload(job, tmp_out, flags)
+            return
+        stem = build_clip_basename(media.clip_title, job.start, job.end, width, height, flags)
 
         name = self.clips.unique_name(stem, opts.format)
         lines = ''
@@ -298,6 +327,7 @@ class JobManager:
             lines = spoken_lines(self.library.cues(media), job.start - shift, job.end - shift)
         meta = {
             'lines': lines,
+            'kind': 'tv' if media.kind == 'episode' else 'movie',
             'title': media.title,
             'media_id': media.id,
             'source': media.path,
@@ -321,6 +351,41 @@ class JobManager:
         job.clip_name = name
         job.progress = 1.0
 
+
+    def _keep_upload(self, job: Job, work_dir: str) -> None:
+        """An upload that already plays everywhere (H.264 MP4, GIF, MP3, WAV): stored as it is."""
+        tmp_out = os.path.join(work_dir, f'out.{job.opts.format}')
+        shutil.move(job.upload['path'], tmp_out)
+        self._save_upload(job, tmp_out, [])
+
+    def _save_upload(self, job: Job, tmp_out: str, flags: list) -> None:
+        up, fmt = job.upload, job.opts.format
+        out = ff.probe(tmp_out)
+        name = self.clips.unique_name(slug(up['title'])[:80].rstrip('_') or 'upload', fmt)
+        meta = {
+            'title': up['title'],
+            'media_id': '',
+            'source': '',
+            'start': 0.0,
+            'end': round(out.duration or up['info'].duration or 0.0, 3),
+            'format': fmt,
+            'resolution': f'{out.width}x{out.height}' if out.has_video else '',
+            'flags': ['upload', *flags],
+            'tags': up['tags'],
+            'favorite': up['favorite'],
+            'lines': up['lines'],
+            'uploaded': {'filename': up['filename'], 'converted': up['convert']},
+            'options': {'encoder': job.encoder or None},
+        }
+        self.clips.add(tmp_out, name, meta, log_text=job.log)
+        job.clip_name = name
+        job.progress = 1.0
+        if up.get('after'):  # e.g. share it, the same as the Share link panel does
+            try:
+                up['after'](self.clips.get(name))
+            except Exception as e:  # the clip is saved either way; say what didn't happen
+                log.warning('Job %s: after-upload step failed: %s', job.id[:8], e)
+                job.error = f'Uploaded, but the share link could not be made: {e}'
 
     def _encode_supercut(self, job: Job, work_dir: str) -> None:
         from . import supercut as sc

@@ -1,7 +1,7 @@
 {# One clip in the Clips page's condensed view (a reaction-board tile: tap = the chosen Tap Action).
    The page swaps it in for a finished job's placeholder via /clips/<name>/card?view=condensed. #}
 {% from '_macros.html' import clip_data, fav_button with context %}
-<article class="board-tile group" data-name="{{ (clip.title ~ ' ' ~ clip.tags | join(' ') ~ ' ' ~ clip.lines) | lower }}" data-fav="{{ '1' if clip.favorite else '0' }}" data-tags="{{ clip.tags | join('|') }}" data-title="{{ clip.title }}" data-year="{{ clip.year or '' }}" data-clip="{{ clip_data(clip) }}" data-format="{{ clip.format }}" data-sound="{{ '0' if clip.format == 'gif' or 'silent' in clip.flags else '1' }}">
+<article class="board-tile group" data-name="{{ (clip.title ~ ' ' ~ clip.tags | join(' ') ~ ' ' ~ clip.lines ~ ' ' ~ clip.source_label) | lower }}" data-source="{{ clip.source }}" data-fav="{{ '1' if clip.favorite else '0' }}" data-tags="{{ clip.tags | join('|') }}" data-title="{{ clip.title }}" data-year="{{ clip.year or '' }}" data-clip="{{ clip_data(clip) }}" data-format="{{ clip.format }}" data-sound="{{ '0' if clip.format == 'gif' or 'silent' in clip.flags else '1' }}">
     <button type="button" class="absolute inset-0 z-0 block w-full" data-board-tap aria-label="{{ clip.title }}">
         {% if clip.is_audio %}
         <span class="flex h-full w-full items-center justify-center bg-gradient-to-br from-indigo-500 to-blue-700 text-white/80"><i class="fas fa-music text-3xl"></i></span>

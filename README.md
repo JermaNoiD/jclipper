@@ -13,7 +13,7 @@ Type a line you remember, pick it from the results, trim it, and download a clip
 - **Adds text:** burned-in subtitles in a few styles, or your own top/bottom meme captions.
 - **Fits Discord:** pick a size limit and JClipper makes the clip fit it.
 - **Builds supercuts:** every match of a quote, stitched into one video.
-- **Keeps a clip library:** favourites, tags, search by quote, and a phone-friendly reaction board.
+- **Keeps a clip library:** favourites, tags, search by quote, a phone-friendly reaction board, and uploads of your own clips.
 - **Shares links (optional):** upload to your own S3 bucket (MinIO, RustFS, AWS…) and get a link with a rich preview.
 - **Fetches missing subtitles (optional):** through Bazarr, including Whisper transcriptions.
 - **Works on phones:** add it to your home screen.
@@ -132,8 +132,13 @@ The preview shows exactly what will be burned in, and your choices are remembere
 **The Clips page** holds everything you've made, newest first:
 
 - **Search by quote.** Every clip remembers the lines spoken in it.
-- **Filters:** movie or show, tag, year (`1994`, `90s`, `unknown`), type and favourites. They stack, and the page address keeps them, so a filtered view can be bookmarked.
+- **Filters:** movie or show, tag, year (`1994`, `90s`, `unknown`), type, source and favourites. They stack, and the page address keeps them, so a filtered view can be bookmarked.
+- **Source tag:** every clip carries one that JClipper sets and you can't remove: **Movie**, **TV**, **Upload** or **Supercut**. Tap it to show only clips from that source.
 - **Favourites and tags:** star clips with ☆ and tag them.
+- **Upload:** add your own video, GIF or sound from your computer or phone. Give it a name, tags and an optional quote or description (searchable). With S3 on, you can make a share link with its expiry in the same step.
+  - Uploads become clips like any other: favourites, tags, thumbnails, share links, the reaction board. They get the **Upload** source tag.
+  - H.264 MP4s, GIFs, MP3s and WAVs are kept as they are. Anything browsers can't play everywhere (an iPhone's HEVC `.mov`, `.webm`, `.mkv`, `.m4a`…) goes through the clip encoder, becoming an MP4 or MP3 with location data removed. Progress shows on the Clips page.
+  - Uploads can be up to 2 GB, and no longer than the longest-clip setting.
 
 ![The Clips page](https://raw.githubusercontent.com/JermaNoiD/jclipper/main/docs/screenshots/clips.jpg)
 

@@ -10,7 +10,11 @@ import time
 from dataclasses import dataclass, field
 
 from . import media as ff
-from .names import ParsedClipName, extract_year, parse_clip_basename
+from .names import EPISODE_CODE_RE, ParsedClipName, extract_year, parse_clip_basename
+
+# Where a clip came from: a tag every clip has, set by JClipper (not removable). Order = filter order.
+SOURCES = {'movie': ('Movie', 'fa-film'), 'tv': ('TV', 'fa-tv'), 'upload': ('Upload', 'fa-upload'),
+           'supercut': ('Supercut', 'fa-layer-group')}
 
 log = logging.getLogger('jclipper.clips')
 
@@ -35,6 +39,27 @@ class Clip:
     supercut: dict = field(default_factory=dict)  # {'lines': [{media_id, title, start, end}], 'skipped': [...]}
     thumb_at: float | None = None  # chosen thumbnail time (seconds into the clip); None = the default
     lines: str = ''  # what's said in it (subtitle lines), shown in fine print and searchable
+    kind: str = ''  # 'movie' | 'tv', recorded when made from the library
+
+    @property
+    def source(self) -> str:
+        """'movie', 'tv', 'upload' or 'supercut'. Clips made before this was recorded: an episode code in the
+        title (Show - S01E02) means TV."""
+        if self.is_upload:
+            return 'upload'
+        if self.supercut:
+            return 'supercut'
+        if self.kind in SOURCES:
+            return self.kind
+        return 'tv' if EPISODE_CODE_RE.search(self.title or '') else 'movie'
+
+    @property
+    def source_label(self) -> str:
+        return SOURCES[self.source][0]
+
+    @property
+    def source_icon(self) -> str:
+        return SOURCES[self.source][1]
 
     @property
     def duration(self) -> float | None:
@@ -49,6 +74,11 @@ class Clip:
     @property
     def is_audio(self) -> bool:
         return self.format in ff.AUDIO_FORMATS
+
+    @property
+    def is_upload(self) -> bool:
+        """Added from a file (Upload on the Clips page) rather than made from the library."""
+        return 'upload' in self.flags
 
     @property
     def is_gif(self) -> bool:
@@ -188,6 +218,7 @@ class ClipStore:
             supercut=meta.get('supercut') or {},
             thumb_at=meta.get('thumb_at'),
             lines=meta.get('lines') or '',
+            kind=meta.get('kind') or '',
         )
 
     def list(self) -> list[Clip]:

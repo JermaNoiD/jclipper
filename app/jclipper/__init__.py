@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from flask import Flask, current_app, jsonify, render_template, request, url_for
 
 from . import media as ff
-from .clips import ClipStore
+from .clips import SOURCES, ClipStore
 from .config import Config
 from .jobs import JobManager
 from .library import Library
@@ -24,7 +24,7 @@ from .bazarr import Bazarr
 from .search import SearchIndex
 from .sync import QuickSync
 
-__version__ = '2.14.0'
+__version__ = '2.15.0'
 
 log = logging.getLogger('jclipper')
 
@@ -191,7 +191,8 @@ def _register_template_helpers(app: Flask) -> None:
         svc = app.extensions['jclipper']
         return {'s3_enabled': svc.config.s3_enabled, 's3_public': svc.s3.public,
                 'bazarr_enabled': svc.config.bazarr_enabled, 'config_language': svc.config.default_language,
-                'share_expiry_days': svc.config.share_expiry_days, 'active_jobs': len(svc.jobs.active())}
+                'share_expiry_days': svc.config.share_expiry_days, 'active_jobs': len(svc.jobs.active()),
+                'clip_sources': SOURCES}
 
 
 def _register_error_handlers(app: Flask) -> None:
