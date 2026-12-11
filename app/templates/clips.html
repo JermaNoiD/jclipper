@@ -68,7 +68,7 @@
     {# Upload: the file becomes a clip like any other (converted by the clip encoder when browsers can't play it),
        with its progress on the page's job cards and its link from the usual share step. #}
     <dialog id="upload-dialog" class="w-full max-w-md rounded-xl border border-gray-200 bg-white p-0 text-gray-900 shadow-xl dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100">
-        <form id="upload-form" class="space-y-4 p-5" novalidate>
+        <form id="upload-form" class="space-y-4 p-5" data-max-seconds="{{ max_clip }}" novalidate>
             <div>
                 <h2 class="text-lg font-semibold">Upload a clip</h2>
                 <p class="hint">A video, GIF or sound from this device. Videos are encoded like the clips you make (H.264 MP4, ready for link previews), with location data removed.</p>
@@ -317,7 +317,7 @@
         upDialog.showModal();
     });
     up('[data-close]').addEventListener('click', () => {
-        if (upXhr) upXhr.abort();  // still sending: stop; once it's a job it carries on (its card stays)
+        if (upXhr) { upStop = true; upXhr.abort(); }  // still sending: stop; once it's a job it carries on (its card stays)
         upDialog.close();
     });
     up('input[name=title]').addEventListener('input', () => { titleAuto = false; });
@@ -337,42 +337,113 @@
         }
         JC.toast(ok === false ? 'Could not copy; select the link instead.' : 'Link copied', ok === false ? 'error' : 'success');
     });
-    upForm.addEventListener('submit', (e) => {
+    // The file goes up in pieces (the size the server asks for), each its own short request: one long request
+    // is cut off by reverse proxies (Traefik after 60 s, Cloudflare at 100 MB). A failed piece is retried.
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    function sendPiece(id, offset, blob, onProgress) {
+        return new Promise((resolve, reject) => {
+            const xhr = upXhr = new XMLHttpRequest();
+            xhr.open('PUT', '/api/clips/upload/' + id + '?offset=' + offset);
+            xhr.setRequestHeader('X-JClipper-Upload', '1');
+            xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+            xhr.setRequestHeader('Accept', 'application/json');
+            xhr.upload.onprogress = (ev) => onProgress(ev.loaded);
+            xhr.onerror = () => reject(Object.assign(new Error('Network error'), { retry: true }));
+            xhr.ontimeout = xhr.onerror;
+            xhr.onabort = () => reject(Object.assign(new Error('Cancelled'), { aborted: true }));
+            xhr.onload = () => {
+                let body = null;
+                try { body = JSON.parse(xhr.responseText); } catch (err) { /* a proxy's own error page */ }
+                if (xhr.status === 200 || xhr.status === 409) { resolve(body || {}); return; }
+                const err = new Error((body && body.error) || (xhr.status === 413 ? 'The server refused a piece of the file as too big.' : 'Upload failed (' + xhr.status + ').'));
+                err.retry = xhr.status >= 500 || xhr.status === 0;
+                reject(err);
+            };
+            xhr.send(blob);
+        });
+    }
+    function mediaSeconds(file) {  // the length the browser reads from the file, or null when it can't tell
+        if (!/^(video|audio)\//.test(file.type)) return Promise.resolve(null);
+        return new Promise((resolve) => {
+            const el = document.createElement(file.type.startsWith('audio') ? 'audio' : 'video');
+            const url = URL.createObjectURL(file);
+            const done = (v) => { clearTimeout(timer); URL.revokeObjectURL(url); el.removeAttribute('src'); resolve(v); };
+            const timer = setTimeout(() => done(null), 5000);
+            el.preload = 'metadata';
+            el.muted = true;
+            el.onloadedmetadata = () => done(isFinite(el.duration) ? el.duration : null);
+            el.onerror = () => done(null);
+            el.src = url;
+        });
+    }
+    let upId = null;
+    let upStop = false;
+    upForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         const file = up('input[name=file]').files[0];
         if (!file) { upError('Choose a file first.'); return; }
         upError('');
         const data = new FormData(upForm);
-        const sharing = data.get('share') === '1';
+        const fields = {};
+        ['title', 'tags', 'description', 'favorite', 'share', 'expires_days'].forEach((k) => { if (data.has(k)) fields[k] = data.get(k); });
+        const sharing = fields.share === '1';
         const mb = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0);
-        upState('busy', 'Uploading…');
+        upState('busy', 'Checking the file…');
         up('[data-bar]').style.width = '0%';
-        const xhr = upXhr = new XMLHttpRequest();
-        xhr.open('POST', '/api/clips/upload');
-        xhr.setRequestHeader('X-JClipper-Upload', '1');
-        xhr.setRequestHeader('Accept', 'application/json');
-        xhr.upload.onprogress = (ev) => {
-            if (!ev.lengthComputable) return;
-            up('[data-bar]').style.width = (100 * ev.loaded / ev.total) + '%';
-            up('[data-status]').textContent = 'Uploading · ' + mb(ev.loaded) + ' of ' + mb(ev.total) + ' MB';
-        };
-        xhr.upload.onload = () => { up('[data-status]').textContent = 'Checking the file…'; };
-        xhr.onerror = () => { upXhr = null; upState('form'); upError('Network error: the upload didn\'t reach the server.'); };
-        xhr.onabort = () => { upXhr = null; upState('form'); };
-        xhr.onload = () => {
+        upStop = false;
+        upXhr = { abort() {} };  // marks the upload as under way (Cancel stops it) until the first piece goes
+        const maxSeconds = Number(upForm.dataset.maxSeconds) || 0;
+        const seconds = maxSeconds ? await mediaSeconds(file) : null;
+        if (upStop) { upXhr = null; upState('form'); return; }
+        if (seconds && seconds > maxSeconds + 0.5) {
             upXhr = null;
-            let body = null;
-            try { body = JSON.parse(xhr.responseText); } catch (err) { /* not JSON (e.g. a proxy's size limit) */ }
-            if (xhr.status !== 201) {
-                upState('form');
-                upError((body && body.error) || (xhr.status === 413 ? 'That file is too big for the server.' : 'Upload failed (' + xhr.status + ').'));
-                return;
+            upState('form');
+            upError('That video is ' + JC.formatDuration(seconds) + ' long; clips can be at most ' + JC.formatDuration(maxSeconds) + ' (Longest clip, in Settings).');
+            return;
+        }
+        let cancelled = false;
+        try {
+            const start = await JC.api('/api/clips/upload/start', { method: 'POST', json: { filename: file.name, size: file.size } });
+            upId = start.id;
+            let offset = 0;
+            let failures = 0;
+            const t0 = Date.now();
+            while (offset < file.size) {
+                if (upStop) { cancelled = true; throw new Error('Cancelled'); }
+                const end = Math.min(offset + start.chunk_size, file.size);
+                try {
+                    const res = await sendPiece(start.id, offset, file.slice(offset, end), (loaded) => {
+                        const sent = offset + loaded;
+                        const rate = sent / Math.max(1, (Date.now() - t0) / 1000);
+                        up('[data-bar]').style.width = (100 * sent / file.size) + '%';
+                        up('[data-status]').textContent = 'Uploading · ' + mb(sent) + ' of ' + mb(file.size) + ' MB' +
+                            (sent > 4 * 1048576 ? ' · ' + JC.formatDuration((file.size - sent) / rate) + ' left' : '');
+                    });
+                    offset = typeof res.received === 'number' ? res.received : end;
+                    failures = 0;
+                } catch (err) {
+                    if (err.aborted) { cancelled = true; throw err; }
+                    if (!err.retry || ++failures > 6) throw err;
+                    up('[data-status]').textContent = 'Connection dropped · retrying (' + failures + ')…';
+                    await sleep(Math.min(15000, 1000 * 2 ** failures));
+                }
             }
-            upJob = body;
-            if (!placeholders.has(body.id)) addPlaceholder(body);
-            followUpload(body.id, sharing);
-        };
-        xhr.send(data);
+            upXhr = null;
+            up('[data-status]').textContent = 'Checking the file…';
+            const job = await JC.api('/api/clips/upload/' + start.id + '/finish', { method: 'POST', json: fields });
+            upId = null;
+            upJob = job;
+            if (!placeholders.has(job.id)) addPlaceholder(job);
+            followUpload(job.id, sharing);
+        } catch (err) {
+            upXhr = null;
+            if (upId) {  // throw away the part that arrived
+                JC.api('/api/clips/upload/' + upId, { method: 'DELETE' }).catch(() => {});
+                upId = null;
+            }
+            upState('form');
+            if (!cancelled) upError(err.network || err.retry ? 'Network error: the upload didn\'t reach the server.' : err.message);
+        }
     });
     async function followUpload(id, sharing) {
         upState('busy', 'Processing…');

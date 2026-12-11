@@ -138,7 +138,7 @@ The preview shows exactly what will be burned in, and your choices are remembere
 - **Upload:** add your own video, GIF or sound from your computer or phone. Give it a name, tags and an optional quote or description (searchable). With S3 on, you can make a share link with its expiry in the same step.
   - Uploads become clips like any other: favourites, tags, thumbnails, share links, the reaction board. They get the **Upload** source tag.
   - Videos go through the same encoder as clips you make, so every upload plays everywhere and gets rich link previews. That covers MP4s, an iPhone's HEVC `.mov`, `.webm`, `.mkv`… They come out as H.264 MP4, the right way up, with location data removed. GIFs, MP3s and WAVs are kept as they are; other sound (`.m4a`, `.flac`…) becomes MP3. Progress shows on the Clips page.
-  - Uploads can be up to 2 GB, and no longer than the longest-clip setting.
+  - Uploads can be up to 8 GB, and no longer than the longest-clip setting. The page sends big files in 32 MB pieces (retrying any that fail), so reverse-proxy timeouts and body-size limits don't cut them off.
 
 ![The Clips page](https://raw.githubusercontent.com/JermaNoiD/jclipper/main/docs/screenshots/clips.jpg)
 

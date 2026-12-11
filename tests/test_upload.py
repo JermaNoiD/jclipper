@@ -154,3 +154,79 @@ def test_every_clip_has_a_source_tag(client, svc, tmp_path):
     assert 'href="/clips?source=upload" class="tag tag-source"' in clip_page
     # With S3 off, the upload dialog says how to get links instead of offering one.
     assert 'Share links are off' in page and 'name="share"' not in page
+
+
+def chunked(client, path, chunk, **fields):
+    """The Clips page's way: start, PUT the pieces, finish."""
+    body = path.read_bytes()
+    r = client.post('/api/clips/upload/start', json={'filename': path.name, 'size': len(body)})
+    assert r.status_code == 201, r.get_json()
+    uid = r.get_json()['id']
+    for off in range(0, len(body), chunk):
+        r = client.put(f'/api/clips/upload/{uid}?offset={off}', data=body[off:off + chunk], headers=HEADERS,
+                       content_type='application/octet-stream')
+        assert r.status_code == 200 and r.get_json()['received'] == min(off + chunk, len(body))
+    return uid, client.post(f'/api/clips/upload/{uid}/finish', json=fields)
+
+
+def test_chunked_upload_becomes_a_clip(client, svc, tmp_path):
+    # Big files go up in pieces, because a reverse proxy cuts one long request off (Traefik: 60 s).
+    src = tmp_path / 'screen_recording.mov'
+    make_video(str(src), seconds=2)
+    uid, r = chunked(client, src, 7000, title='Screen', tags='phone', favorite='1')
+    assert r.status_code == 201, r.get_json()
+    job = finished(client, r.get_json()['id'])
+    assert job['state'] == 'done', job
+    clip = svc.clips.get(job['clip'])
+    assert clip.title == 'Screen' and clip.tags == ('phone',) and clip.favorite and clip.format == 'mp4'
+    assert svc.clips.read_meta(clip.name)['uploaded']['filename'] == 'screen_recording.mov'
+    # Finished uploads are gone: no more pieces, no second finish.
+    assert client.put(f'/api/clips/upload/{uid}?offset=0', data=b'x', headers=HEADERS).status_code == 404
+    assert client.post(f'/api/clips/upload/{uid}/finish', json={}).status_code == 404
+
+
+def test_chunked_upload_retries_gaps_and_refusals(client, svc, tmp_path):
+    src = tmp_path / 'clip.mp4'
+    make_video(str(src), seconds=1)
+    body = src.read_bytes()
+    start = lambda **kw: client.post('/api/clips/upload/start', json={'filename': 'clip.mp4', 'size': len(body), **kw})
+    assert client.post('/api/clips/upload/start', json={'filename': 'a.png', 'size': 10}).status_code == 400
+    assert client.post('/api/clips/upload/start', json={'filename': 'a.mp4', 'size': 9 * 1024 ** 3}).status_code == 413
+    assert client.post('/api/clips/upload/start', json={'filename': 'a.mp4'}).status_code == 400
+    uid = start().get_json()['id']
+    put = lambda off, data, headers=HEADERS: client.put(f'/api/clips/upload/{uid}?offset={off}', data=data,
+                                                       headers=headers, content_type='application/octet-stream')
+    assert put(0, body[:100], headers={}).status_code == 415  # the CSRF header, like the one-shot upload
+    assert put(0, body[:100]).get_json()['received'] == 100
+    gap = put(500, body[500:600])
+    assert gap.status_code == 409 and gap.get_json()['received'] == 100  # tells the page where to carry on
+    assert put(50, body[50:200]).get_json()['received'] == 200  # a piece sent again overwrites its part
+    assert client.post(f'/api/clips/upload/{uid}/finish', json={}).status_code == 409  # not all there yet
+    assert put(200, body[200:] + b'extra').status_code == 413  # past the announced size
+    assert put(200, body[200:]).get_json()['received'] == len(body)
+    assert (tmp_path / 'temp' / f'upload-{uid}' / 'source.mp4').read_bytes() == body
+    # Cancelling throws the part away.
+    other = start().get_json()['id']
+    assert client.delete(f'/api/clips/upload/{other}', json={}).get_json() == {'cancelled': True}
+    assert not (tmp_path / 'temp' / f'upload-{other}').exists()
+    assert client.put('/api/clips/upload/../x?offset=0', data=b'x', headers=HEADERS).status_code == 404
+    # A file that's too long is refused when finished, and its folder removed.
+    svc.config.max_clip_seconds = 0.5
+    try:
+        r = client.post(f'/api/clips/upload/{uid}/finish', json={})
+        assert r.status_code == 400 and 'at most' in r.get_json()['error']
+    finally:
+        svc.config.max_clip_seconds = 600
+    assert not (tmp_path / 'temp' / f'upload-{uid}').exists()
+
+
+def test_stale_chunked_uploads_are_swept(client, svc, tmp_path):
+    import os
+    import time
+    uid = client.post('/api/clips/upload/start', json={'filename': 'a.mp4', 'size': 10}).get_json()['id']
+    folder = tmp_path / 'temp' / f'upload-{uid}'
+    old = time.time() - 2 * 3600
+    for f in folder.iterdir():
+        os.utime(f, (old, old))
+    client.post('/api/clips/upload/start', json={'filename': 'b.mp4', 'size': 10})
+    assert not folder.exists()

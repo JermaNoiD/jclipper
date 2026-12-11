@@ -1,8 +1,11 @@
 """JSON API used by the front end."""
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
+import time
 import uuid
 
 from flask import Blueprint, abort, current_app, jsonify, request, url_for
@@ -20,7 +23,7 @@ from .sync import SyncError
 bp = Blueprint('api', __name__, url_prefix='/api')
 
 UPLOAD_HEADER = 'X-JClipper-Upload'
-UPLOAD_MAX_BYTES = 2 * 1024 ** 3
+UPLOAD_MAX_BYTES = 8 * 1024 ** 3
 # Picture formats aren't clips (ffprobe reads them as one-frame video).
 PICTURE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'heic', 'heif', 'bmp', 'tif', 'tiff', 'avif', 'svg'}
 
@@ -40,7 +43,7 @@ def _api_error(e: ApiError):
 def _require_json_for_writes():
     # Cross-site forms can't send application/json without a CORS preflight, so this
     # doubles as CSRF protection for the state-changing endpoints.
-    if request.endpoint == 'api.clip_upload':
+    if request.endpoint in ('api.clip_upload', 'api.clip_upload_chunk'):
         # A file upload can't be JSON; a custom header can't be sent cross-site without a preflight either.
         if request.headers.get(UPLOAD_HEADER) != '1':
             return jsonify(error=f'Expected the {UPLOAD_HEADER} header'), 415
@@ -616,38 +619,39 @@ def upload_plan(ext: str, info: ff.MediaInfo) -> tuple[str, bool]:
     raise ApiError('That file has no video or sound JClipper can read.')
 
 
-@bp.post('/clips/upload')
-def clip_upload():
-    """Add a clip from a file (multipart: file, title, tags, description, favorite, share, expires_days).
-    It's stored like a made clip; files browsers can't play are converted first (a job, shown on the Clips
-    page). With share=1 it's shared once stored."""
-    svc = services()
-    if (request.content_length or 0) > UPLOAD_MAX_BYTES:
-        raise ApiError(f'That file is too big (the limit is {UPLOAD_MAX_BYTES // 1024 ** 3} GB).', 413)
-    f = request.files.get('file')
-    if not f or not f.filename:
-        raise ApiError('Choose a file to upload.')
-    form = request.form
-    original = os.path.basename(f.filename.replace('\\', '/'))
+def _upload_name(filename: str) -> tuple[str, str, str]:
+    """(original file name, its stem, lower-case extension) of an uploaded file's name."""
+    original = os.path.basename((filename or '').replace('\\', '/'))
     stem, _, ext = original.rpartition('.')
-    ext = ext.lower() if stem else ''
-    title = ' '.join((form.get('title') or '').split())[:120]
-    if not title:
-        title = ' '.join((stem or original).replace('_', ' ').replace('.', ' ').split())[:120] or 'Upload'
-    expires = None
-    share = form.get('share') == '1'
-    if share:
-        if not svc.config.s3_enabled:
-            raise ApiError('Share links are off (S3 sharing in Settings).')
-        try:
-            expires = svc.s3.expiry_from_days(form.get('expires_days', svc.config.share_expiry_days))
-        except S3Error as e:
-            raise ApiError(str(e)) from e
+    return original, stem, (ext.lower() if stem else '')
+
+
+def _upload_folder(svc) -> str:
     folder = os.path.join(svc.config.temp_dir, f'upload-{uuid.uuid4().hex}')
     os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, 'source' + (f'.{ext}' if ext.isalnum() else ''))
+    return folder
+
+
+def _source_path(folder: str, ext: str) -> str:
+    return os.path.join(folder, 'source' + (f'.{ext}' if ext.isalnum() else ''))
+
+
+def _upload_job(svc, folder: str, path: str, filename: str, form) -> dict:
+    """Turn a received file (in its own temp folder) into an upload job; the folder is removed on refusal."""
+    original, stem, ext = _upload_name(filename)
     try:
-        f.save(path)
+        title = ' '.join((form.get('title') or '').split())[:120]
+        if not title:
+            title = ' '.join((stem or original).replace('_', ' ').replace('.', ' ').split())[:120] or 'Upload'
+        expires = None
+        share = str(form.get('share') or '') in ('1', 'true', 'True')
+        if share:
+            if not svc.config.s3_enabled:
+                raise ApiError('Share links are off (S3 sharing in Settings).')
+            try:
+                expires = svc.s3.expiry_from_days(form.get('expires_days', svc.config.share_expiry_days))
+            except S3Error as e:
+                raise ApiError(str(e)) from e
         try:
             info = ff.probe(path)
         except ff.FFmpegError as e:
@@ -670,10 +674,154 @@ def clip_upload():
                 svc.s3.share(clip, expires)
     job = svc.jobs.submit_upload({
         'path': path, 'filename': original, 'info': info, 'convert': convert, 'title': title,
-        'tags': clean_tags(form.get('tags') or ''), 'favorite': form.get('favorite') == '1',
+        'tags': clean_tags(form.get('tags') or ''), 'favorite': str(form.get('favorite') or '') in ('1', 'true', 'True'),
         'lines': ' '.join((form.get('description') or '').split())[:MAX_LINES_CHARS], 'after': after,
     }, fmt)
-    return jsonify(_job_json(job)), 201
+    return _job_json(job)
+
+
+@bp.post('/clips/upload')
+def clip_upload():
+    """Add a clip from a file in one request (multipart: file, title, tags, description, favorite, share,
+    expires_days). The Clips page sends files in chunks instead (below), because reverse proxies cut long
+    requests off (Traefik after 60 s, Cloudflare at 100 MB). Either way it's stored like a made clip; files
+    browsers can't play are converted first (a job, shown on the Clips page). With share=1 it's shared once
+    stored."""
+    svc = services()
+    if (request.content_length or 0) > UPLOAD_MAX_BYTES:
+        raise ApiError(f'That file is too big (the limit is {UPLOAD_MAX_BYTES // 1024 ** 3} GB).', 413)
+    f = request.files.get('file')
+    if not f or not f.filename:
+        raise ApiError('Choose a file to upload.')
+    _, _, ext = _upload_name(f.filename)
+    folder = _upload_folder(svc)
+    path = _source_path(folder, ext)
+    try:
+        f.save(path)
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    return jsonify(_upload_job(svc, folder, path, f.filename, request.form)), 201
+
+
+# ----- chunked uploads: start, send the file in pieces, finish ------------------------------------
+
+UPLOAD_CHUNK_BYTES = 32 * 1024 ** 2  # each piece is a short request, well inside any proxy's limits
+UPLOAD_STALE_SECONDS = 3600  # an unfinished upload with no new piece for this long is thrown away
+_PENDING = 'pending.json'
+
+
+def _sweep_stale_uploads(svc) -> None:
+    now = time.time()
+    try:
+        names = os.listdir(svc.config.temp_dir)
+    except OSError:
+        return
+    for name in names:
+        folder = os.path.join(svc.config.temp_dir, name)
+        marker = os.path.join(folder, _PENDING)
+        if not name.startswith('upload-') or not os.path.isfile(marker):
+            continue  # not a chunked upload, or already handed to its job
+        try:
+            last = max(os.path.getmtime(os.path.join(folder, f)) for f in os.listdir(folder))
+        except (OSError, ValueError):
+            continue
+        if now - last > UPLOAD_STALE_SECONDS:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def _pending_upload(upload_id: str) -> tuple[str, dict]:
+    """(folder, state) of an unfinished chunked upload."""
+    if not re.fullmatch(r'[0-9a-f]{32}', upload_id or ''):
+        raise ApiError('No such upload.', 404)
+    folder = os.path.join(services().config.temp_dir, f'upload-{upload_id}')
+    try:
+        with open(os.path.join(folder, _PENDING)) as fh:
+            return folder, json.load(fh)
+    except (OSError, ValueError):
+        raise ApiError('That upload is gone (it was finished, cancelled, or left unfinished too long).', 404) from None
+
+
+@bp.post('/clips/upload/start')
+def clip_upload_start():
+    """Begin a chunked upload: {filename, size} -> {id, chunk_size}."""
+    svc = services()
+    data = _body()
+    original, _, ext = _upload_name(str(data.get('filename') or ''))
+    if not original:
+        raise ApiError('Choose a file to upload.')
+    try:
+        size = int(data.get('size'))
+    except (TypeError, ValueError):
+        raise ApiError('Missing the file size.') from None
+    if size <= 0:
+        raise ApiError('That file is empty.')
+    if size > UPLOAD_MAX_BYTES:
+        raise ApiError(f'That file is too big (the limit is {UPLOAD_MAX_BYTES // 1024 ** 3} GB).', 413)
+    if ext in PICTURE_EXTS:
+        raise ApiError('Pictures can\'t be uploaded as clips (GIFs can).')
+    _sweep_stale_uploads(svc)
+    free = shutil.disk_usage(svc.config.temp_dir).free if os.path.isdir(svc.config.temp_dir) else None
+    if free is not None and free < size * 2:  # the file, plus room for the converted copy
+        raise ApiError(f'Not enough free space on the server for that file ({free // 1024 ** 2} MB free).', 507)
+    folder = _upload_folder(svc)
+    path = _source_path(folder, ext)
+    open(path, 'wb').close()
+    with open(os.path.join(folder, _PENDING), 'w') as fh:
+        json.dump({'filename': original, 'size': size, 'path': os.path.basename(path)}, fh)
+    return jsonify(id=os.path.basename(folder)[len('upload-'):], chunk_size=UPLOAD_CHUNK_BYTES), 201
+
+
+@bp.put('/clips/upload/<upload_id>')
+def clip_upload_chunk(upload_id):
+    """One piece of a chunked upload (raw body), written at ?offset=. A piece sent again after a network error
+    overwrites what arrived of it; a gap is refused with what the server has (`received`)."""
+    folder, state = _pending_upload(upload_id)
+    path = os.path.join(folder, state['path'])
+    try:
+        offset = int(request.args.get('offset', ''))
+    except ValueError:
+        raise ApiError('Missing the offset.') from None
+    have = os.path.getsize(path)
+    if offset < 0 or offset > have:
+        return jsonify(error='That piece doesn\'t follow what the server has.', received=have), 409
+    length = request.content_length
+    if length is None or length > UPLOAD_CHUNK_BYTES or offset + length > state['size']:
+        raise ApiError('That piece is the wrong size.', 413)
+    with open(path, 'r+b') as fh:
+        fh.truncate(offset)
+        fh.seek(offset)
+        left = length
+        while left:
+            buf = request.stream.read(min(left, 1024 ** 2))
+            if not buf:
+                break
+            fh.write(buf)
+            left -= len(buf)
+        received = fh.tell()
+    if received != offset + length:
+        return jsonify(error='The piece arrived incomplete.', received=received), 400
+    return jsonify(received=received)
+
+
+@bp.post('/clips/upload/<upload_id>/finish')
+def clip_upload_finish(upload_id):
+    """All pieces sent: {title, tags, description, favorite, share, expires_days} -> the upload's job."""
+    svc = services()
+    folder, state = _pending_upload(upload_id)
+    path = os.path.join(folder, state['path'])
+    have = os.path.getsize(path)
+    if have != state['size']:
+        raise ApiError(f'The upload isn\'t complete ({have} of {state["size"]} bytes).', 409)
+    os.remove(os.path.join(folder, _PENDING))  # from here on the job owns the folder
+    return jsonify(_upload_job(svc, folder, path, state['filename'], _body())), 201
+
+
+@bp.delete('/clips/upload/<upload_id>')
+def clip_upload_cancel(upload_id):
+    folder, _ = _pending_upload(upload_id)
+    shutil.rmtree(folder, ignore_errors=True)
+    return jsonify(cancelled=True)
 
 
 @bp.get('/clips/tags')

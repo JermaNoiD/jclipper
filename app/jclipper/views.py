@@ -234,7 +234,8 @@ def clips():
     view = chosen if chosen in VIEWS else request.cookies.get(VIEW_COOKIE)
     view = view if view in VIEWS else 'cards'
     resp = make_response(render_template('clips.html', clips=clips, tags=svc.clips.all_tags(clips), view=view,
-                                         jobs=[job_json(j) for j in svc.jobs.recent(0)]))
+                                         jobs=[job_json(j) for j in svc.jobs.recent(0)],
+                                         max_clip=svc.config.max_clip_seconds))
     if chosen in VIEWS:
         resp.set_cookie(VIEW_COOKIE, chosen, max_age=365 * 86400, samesite='Lax')
     return resp
